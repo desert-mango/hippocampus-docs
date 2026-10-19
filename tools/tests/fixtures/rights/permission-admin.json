@@ -1,0 +1,14 @@
+{
+  "permission": "admin",
+  "role_name": "admin",
+  "user": {
+    "login": "desert-mango-robotics",
+    "permissions": {
+      "admin": true,
+      "maintain": true,
+      "pull": true,
+      "push": true,
+      "triage": true
+    }
+  }
+}

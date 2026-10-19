@@ -137,7 +137,10 @@ CONTRIB_BUCKET_KEYS = frozenset({"contributors", "repos", "commits"})
 #   tools/build_search_index.py, tools/build_wiki_graph.py, tools/check.py,
 #   tools/check_urls.py, tools/derive.py (paths only: it passes registry paths
 #   to git diff and dereferences no key), tools/github_names.py (people.json
-#   and github-links.json only, both excluded below), tools/rst_convert.py
+#   and github-links.json only, both excluded below), tools/rights_audit.mjs
+#   (projects.json and contributors.json as they were at the push's BEFORE
+#   commit; it hands both to js/cms-core.js's guarded rule and dereferences
+#   no key itself), tools/rst_convert.py
 # (js/source.js does not match the grep: it fetches registry files on the
 # readers' behalf and dereferences no key.)
 # Re-derive that list, never trust it:

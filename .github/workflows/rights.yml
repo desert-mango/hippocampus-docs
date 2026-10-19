@@ -1,0 +1,108 @@
+# rights — after every push to main, check that each change was published by
+# someone allowed to publish it (per-project edit rights).
+#
+# The rule lives in js/cms-core.js: Admins and Maintainers publish every page;
+# an Editor (write) publishes only the story pages of projects they have
+# commits in. GitHub itself still lets any write collaborator merge or push
+# (branch protection was declined), so this job checks AFTER the fact and
+# turns main's commit red when a publish was outside the rule. It never
+# writes anything: the token is read-only.
+#
+# Why the audit runs from the PREVIOUS commit (BEFORE): a push must not be
+# able to change the code that judges it. The step copies
+# tools/rights_audit.mjs and js/cms-core.js as they were at BEFORE into
+# $RUNNER_TEMP/audit/ (same tools/ + js/ layout, so the import resolves) and
+# runs that copy. Named limit: this YAML itself always comes from the pushed
+# commit, so a push that rewrites this file is caught only by the code review
+# every .github/ change gets.
+#
+# Three cases, decided in the shell step before any audit code runs:
+#   normal     BEFORE is fetchable and has the audit: the BEFORE copy judges.
+#   bootstrap  BEFORE is fetchable but has no audit yet (the push that ships
+#              it): the pushed copy judges, and the log says so.
+#   abnormal   a forced push, an all-zeros BEFORE, or a BEFORE that cannot be
+#              read: main's history was rewritten, so the commits cannot be
+#              listed. Red unless the pusher is an Admin or Maintainer; the
+#              script is asked only that one question (--role-only), so it can
+#              never turn red into a pass for an Editor.
+#
+# The job name `rights-audit` is load-bearing: the Editor's Review tab looks
+# the check run up by that name (AUDIT_CHECK_NAME in js/cms-core.js). Do not
+# rename it.
+name: rights
+
+on:
+  push:
+    branches: [main]
+
+# Read-only token: the audit only reads pull requests and permissions.
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  rights-audit:
+    name: rights-audit
+    # derive.yml's bot commits only regenerate derived data; the bot is not a
+    # publisher (and its pushes start no workflow anyway).
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # fetch-depth 0: the audit lists BEFORE..AFTER and reads the rights data
+      # and its own code at BEFORE with local git.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 — resolved via gh api repos/actions/checkout/git/ref/tags/v7 on 2026-09-03
+        with:
+          fetch-depth: 0
+
+      - name: Audit the push against the per-project edit rights
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          FORCED: ${{ github.event.forced }}
+        # The system node of the runner image; the audit uses node's standard
+        # library only (no npm, no setup-node).
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/audit/tools" "$RUNNER_TEMP/audit/js"
+          # Is BEFORE a commit this checkout can read?
+          before_ok=no
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+             && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            before_ok=yes
+          fi
+          abnormal=""
+          if [ "$FORCED" = "true" ]; then
+            abnormal="a forced push"
+          elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            abnormal="no previous commit (all zeros)"
+          elif [ "$before_ok" = no ]; then
+            abnormal="the previous commit cannot be read"
+          fi
+          # Which copy of the audit judges: BEFORE's when it has one.
+          if [ "$before_ok" = yes ] && git cat-file -e "$BEFORE:tools/rights_audit.mjs" 2>/dev/null; then
+            git show "$BEFORE:tools/rights_audit.mjs" > "$RUNNER_TEMP/audit/tools/rights_audit.mjs"
+            git show "$BEFORE:js/cms-core.js" > "$RUNNER_TEMP/audit/js/cms-core.js"
+            echo "judged by the audit code at ${BEFORE:0:7}"
+          else
+            # bootstrap (BEFORE readable, no audit yet), or the abnormal path,
+            # which uses this copy only to ask --role-only.
+            cp tools/rights_audit.mjs "$RUNNER_TEMP/audit/tools/rights_audit.mjs"
+            cp js/cms-core.js "$RUNNER_TEMP/audit/js/cms-core.js"
+            if [ -z "$abnormal" ]; then
+              echo "bootstrap: judged by the pushed audit code"
+            fi
+          fi
+          if [ -n "$abnormal" ]; then
+            echo "abnormal push: $abnormal; only an Admin or Maintainer may push like this"
+            if node "$RUNNER_TEMP/audit/tools/rights_audit.mjs" --role-only "$GITHUB_ACTOR"; then
+              echo "$GITHUB_ACTOR is an Admin or Maintainer: passed"
+              exit 0
+            fi
+            echo "::error title=rights-audit::main's history was rewritten or the audit could not read the previous commit ($abnormal; pusher $GITHUB_ACTOR is not an Admin or Maintainer, or the role could not be read)"
+            exit 1
+          fi
+          node "$RUNNER_TEMP/audit/tools/rights_audit.mjs"

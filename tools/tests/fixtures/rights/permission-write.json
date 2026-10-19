@@ -1,0 +1,14 @@
+{
+  "permission": "write",
+  "role_name": "write",
+  "user": {
+    "login": "kyle-nelson-berkeley",
+    "permissions": {
+      "admin": false,
+      "maintain": false,
+      "pull": true,
+      "push": true,
+      "triage": true
+    }
+  }
+}

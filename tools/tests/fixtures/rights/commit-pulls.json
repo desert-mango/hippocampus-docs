@@ -1,0 +1,10 @@
+[
+  {
+    "number": 7,
+    "state": "closed",
+    "title": "Update the vehicle page",
+    "merged_at": "2026-10-13T14:58:31Z",
+    "merge_commit_sha": "MERGE_SHA",
+    "user": { "login": "ed-example" }
+  }
+]

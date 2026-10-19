@@ -925,6 +925,36 @@
         "purpose": "Prove the /cms/ parity table: every retired /cms/ route and action names a green Editor-mode test."
       },
       "reason": "First-party site code or test written for the editor-mode build (unit U8); the baseline is the file as introduced."
+    },
+    "tools/rights_audit.mjs": {
+      "classification": "included",
+      "evidence": {
+        "baseline_sha256": "47b5b396236935d6fbac6761468ea5df09252bc139ff202e89c9887faa541f6d",
+        "commit": "new-in-this-change"
+      },
+      "header": {
+        "affiliation": "TUHH HippoCampus Robotics",
+        "author": "Kyle Nelson",
+        "last_substantive_modification": "19 October 2026",
+        "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
+        "purpose": "Audit every push to main: was each change published by someone allowed to publish it?"
+      },
+      "reason": "First-party site, tool, or test implementation verified from source history and provenance."
+    },
+    "tools/tests/test_rights_audit.mjs": {
+      "classification": "included",
+      "evidence": {
+        "baseline_sha256": "c0c3517303e2d17766a0eb9d91907417e9f268cb400af7780b3627acdde8b093",
+        "commit": "new-in-this-change"
+      },
+      "header": {
+        "affiliation": "TUHH HippoCampus Robotics",
+        "author": "Kyle Nelson",
+        "last_substantive_modification": "19 October 2026",
+        "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
+        "purpose": "Test the rights audit (tools/rights_audit.mjs) and the shape of .github/workflows/rights.yml."
+      },
+      "reason": "First-party site, tool, or test implementation verified from source history and provenance."
     }
   },
   "schema_version": 1

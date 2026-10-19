@@ -1,0 +1,9 @@
+{
+  "number": 7,
+  "state": "closed",
+  "merged": true,
+  "merged_at": "2026-10-13T14:58:31Z",
+  "merge_commit_sha": "MERGE_SHA",
+  "merged_by": { "login": "ed-example" },
+  "changed_files": 1
+}
