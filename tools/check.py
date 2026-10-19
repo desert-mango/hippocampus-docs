@@ -57,7 +57,10 @@ Validates, failing loudly with actionable messages:
      org repo, xref terms resolve and collide with neither stoplist nor each other,
      and every hand-authored edge was merged into wiki.json as 'related';
   10. contributors: data/graph/contributors.json (when present) is the projected,
-     address-free shape build_contributors.py writes;
+     address-free shape build_contributors.py writes: every bucket carries
+     exactly contributors (top 12) / repos (sorted, unique repo names) /
+     commits (login -> repo of repos -> positive count, uncapped)
+     [/ truncated], and each display row's count is its login's summed counts;
   11. the GitHub layer (tools/github_layer_rules.py, shared with the builder):
      data/graph/{org-activity,github-repos,page-authors,people-public}.json
      (each when present) carry exactly their public key sets with a plain
@@ -118,6 +121,12 @@ EDGE_TYPES = ("links-to", "member", "mentions", "related")
 SUMMARY_SOURCES = ("derived", "authored")
 CONTRIB_ORG = "HippoCampusRobotics"
 CONTRIB_MAX_ROWS = 12
+# section 10's per-repo counts (plan D2): repo names as GitHub allows them, and
+# GitHub logins (1-39 chars, alnum or hyphen, not starting with a hyphen; no
+# '[bot]' suffix — bots are never contributors)
+CONTRIB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+CONTRIB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+CONTRIB_BUCKET_KEYS = frozenset({"contributors", "repos", "commits"})
 
 # ---- 1b. reader inputs -----------------------------------------------------
 # Every key a READER dereferences WITHOUT a guard. A READER is any file in this
@@ -1416,6 +1425,70 @@ def check_authored_edges(authored, wiki):
 # --------------------------------------------------------------------------
 # 10. contributors — optional-when-present, like data/people.json at 6c.
 # --------------------------------------------------------------------------
+def check_contributor_commits(where, pid, bucket, out):
+    """A bucket's 'repos' and 'commits' (plan D2); appends to `out`.
+
+    Returns the 'commits' object when it is one (so the display rows can be
+    cross-checked against it), else None.
+    """
+    repos = bucket.get("repos")
+    repo_set = set()
+    if "repos" in bucket:
+        if not isinstance(repos, list):
+            out.append(f"{where}: '{pid}' 'repos' must be a list of repository "
+                       f"names, got {type(repos).__name__} — re-run "
+                       f"tools/build_contributors.py")
+        else:
+            names = []
+            for item in repos:
+                if not (isinstance(item, str) and CONTRIB_REPO_RE.match(item)):
+                    out.append(f"{where}: '{pid}' 'repos' item {item!r} is not a "
+                               f"repository name")
+                    continue
+                if item in repo_set:
+                    out.append(f"{where}: '{pid}' 'repos' entry '{item}' appears "
+                               f"more than once — re-run tools/build_contributors.py")
+                repo_set.add(item)
+                names.append(item)
+            if names != sorted(names):
+                out.append(f"{where}: '{pid}' 'repos' is not sorted — re-run "
+                           f"tools/build_contributors.py")
+    if "commits" not in bucket:
+        return None
+    commits = bucket["commits"]
+    if not isinstance(commits, dict):
+        out.append(f"{where}: '{pid}' 'commits' must be an object keyed by login, "
+                   f"got {type(commits).__name__} — re-run "
+                   f"tools/build_contributors.py")
+        return None
+    if list(commits) != sorted(commits):
+        out.append(f"{where}: '{pid}' 'commits' logins are not sorted — re-run "
+                   f"tools/build_contributors.py")
+    for login, per_repo in commits.items():
+        if not CONTRIB_LOGIN_RE.match(login):
+            out.append(f"{where}: '{pid}' 'commits' key {login!r} is not a GitHub "
+                       f"login (bots are not contributors) — re-run "
+                       f"tools/build_contributors.py")
+        if not (isinstance(per_repo, dict) and per_repo):
+            out.append(f"{where}: '{pid}' 'commits' entry {login!r} must map repo "
+                       f"names to counts (a non-empty object)")
+            continue
+        if list(per_repo) != sorted(per_repo):
+            out.append(f"{where}: '{pid}' 'commits' repo keys of {login!r} are not "
+                       f"sorted — re-run tools/build_contributors.py")
+        for repo, count in per_repo.items():
+            if repo not in repo_set:
+                out.append(f"{where}: '{pid}' 'commits' entry {login!r}: repo "
+                           f"{repo!r} is not in '{pid}' repos — re-run "
+                           f"tools/build_contributors.py")
+            if not (isinstance(count, int) and not isinstance(count, bool)
+                    and count > 0):
+                out.append(f"{where}: '{pid}' 'commits' entry {login!r}: the count "
+                           f"for {repo!r} must be a positive integer, got "
+                           f"{count!r}")
+    return commits
+
+
 def check_contributors(contributors, projects):
     """data/graph/contributors.json, when it exists, is address-free and sorted.
 
@@ -1471,10 +1544,16 @@ def check_contributors(contributors, projects):
             out.append(f"{where}: '{pid}' must be an object with a 'contributors' "
                        f"list")
             continue
-        extra_keys = sorted(set(bucket) - {"contributors", "truncated"})
+        extra_keys = sorted(set(bucket) - CONTRIB_BUCKET_KEYS - {"truncated"})
         if extra_keys:
             out.append(f"{where}: '{pid}' has unknown key(s) {extra_keys} — exactly "
-                       f"contributors/truncated")
+                       f"contributors/repos/commits[/truncated]")
+        missing_keys = sorted(CONTRIB_BUCKET_KEYS - set(bucket))
+        if missing_keys:
+            out.append(f"{where}: '{pid}' is missing key(s) {missing_keys} — exactly "
+                       f"contributors/repos/commits[/truncated]; re-run "
+                       f"tools/build_contributors.py")
+        commits = check_contributor_commits(where, pid, bucket, out)
         if "truncated" in bucket and not (
                 isinstance(bucket["truncated"], int)
                 and not isinstance(bucket["truncated"], bool)
@@ -1525,6 +1604,20 @@ def check_contributors(contributors, projects):
             if isinstance(login, str) and isinstance(n, int) \
                     and not isinstance(n, bool):
                 order.append((-n, login))
+            # the display list and the per-repo counts must tell one story
+            if commits is not None and isinstance(login, str) and login.strip():
+                if login not in commits:
+                    out.append(f"{who}: login '{login}' has no 'commits' entry — "
+                               f"every displayed contributor has per-repo counts; "
+                               f"re-run tools/build_contributors.py")
+                elif isinstance(commits[login], dict) and isinstance(n, int) \
+                        and not isinstance(n, bool):
+                    total = sum(v for v in commits[login].values()
+                                if isinstance(v, int) and not isinstance(v, bool))
+                    if total != n:
+                        out.append(f"{who}: contributions {n} != {total}, the sum of "
+                                   f"'{login}' commits — re-run "
+                                   f"tools/build_contributors.py")
         if order != sorted(order):
             out.append(f"{where}: '{pid}' rows are not sorted by contributions "
                        f"(descending) then login — re-run "
