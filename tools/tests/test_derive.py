@@ -495,8 +495,10 @@ class TestWorkflows(unittest.TestCase):
         self.assertIn("concurrency: derive-main", d)
         # A push made with the App token starts workflows (GITHUB_TOKEN's did not),
         # so the loop guard is load-bearing: no bot push ever runs derive again. Never a skip by message: a human commit with
-        # derive's subject must still be rebuilt (codex r1).
-        self.assertIn("    if: ${{ !endsWith(github.actor, '[bot]') }}\n", d)
+        # derive's subject must still be rebuilt (codex r1). Only a bot PUSH is skipped (2026-10-19):
+        # a schedule or a manual dispatch always runs, and a dispatch only from main.
+        self.assertIn("    if: ${{ (!endsWith(github.actor, '[bot]') || github.event_name != 'push') && "
+                      "(github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}\n", d)
         self.assertNotIn("head_commit.message", d)
         self.assertIn("fetch-depth: 2", d)
         self.assertIn("--contributors-if-changed", d)
@@ -528,7 +530,8 @@ class TestWorkflows(unittest.TestCase):
 
     def test_derive_workflow_github_data(self):
         d = self.derive
-        run = [l for l in d.splitlines() if "python3 tools/derive.py" in l]
+        run = [l for l in d.splitlines() if "python3 tools/derive.py" in l
+               and "--contributors-if-changed" in l]
         self.assertEqual(len(run), 1, run)
         self.assertIn('--contributors-if-changed "$BEFORE" --github-data', run[0])
         perms = d[d.index("    permissions:"):d.index("    steps:")]
@@ -536,6 +539,60 @@ class TestWorkflows(unittest.TestCase):
         self.assertIn("::warning", d)
         self.assertIn(SOFT_FAIL, d)
         self.assertIn("set -euo pipefail", d)
+
+
+    def test_derive_workflow_daily_schedule_and_dispatch(self):
+        # Kyle, 2026-10-19: commit counts change when someone commits to a lab repo, not when this
+        # repo changes, so who may edit is rebuilt daily; a manual run may start only from main.
+        d = self.derive
+        on = d[d.index("\non:\n"):d.index("\nconcurrency:")]
+        self.assertIn("  push:\n    branches: [main]", on)
+        self.assertIn("  schedule:\n    - cron: '17 4 * * *'", on)
+        self.assertIn("  workflow_dispatch:", on)
+        self.assertIn("ref: ${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}", d)
+        self.assertIn("EVENT_NAME: ${{ github.event_name }}", d)
+        self.assertIn('if [ "$EVENT_NAME" = push ]; then', d)
+        run = [l.strip() for l in d.splitlines() if "python3 tools/derive.py" in l]
+        self.assertEqual(len(run), 2, run)
+        sched = [l for l in run if "--contributors-if-changed" not in l]
+        self.assertEqual(len(sched), 1, run)
+        self.assertTrue(sched[0].startswith("python3 tools/derive.py --contributors --github-data |"), sched)
+        self.assertNotIn("BEFORE", sched[0])
+        self.assertIn("60 days", d)
+
+    def test_derive_workflow_commits_codeowners_too(self):
+        d = self.derive
+        self.assertIn('git status --porcelain search/ data/graph/ .github/CODEOWNERS', d)
+        self.assertIn("git add -A search/ data/graph/ .github/CODEOWNERS", d)
+        self.assertNotIn("git add -A\n", d)
+
+    def guard_step(self):
+        c = self.check
+        i = c.index("- name: Refuse authorization data in a pull request")
+        return c[i:c.index("- name:", i + 1)]
+
+    def test_check_refuses_authorization_data_in_a_pull_request(self):
+        step = self.guard_step()
+        self.assertIn("if: github.event_name == 'pull_request'", step)
+        self.assertIn("PR_AUTHOR: ${{ github.event.pull_request.user.login }}", step)
+        self.assertIn("git diff --name-only HEAD^1 HEAD -- data/graph/contributors.json "
+                      "data/graph/edit-access.json .github/CODEOWNERS", step)
+        self.assertIn("*'[bot]')", step)
+        self.assertIn("exit 1", step)
+        self.assertIn("only through derive", step)
+        run = step[step.index("run: |"):]
+        self.assertNotIn("${{", run, "event text reaches the shell only through env")
+        # its own step, BEFORE the derive step rewrites the workspace
+        self.assertLess(self.check.index("- name: Refuse authorization data"),
+                        self.check.index("python3 tools/derive.py 2>&1 | tee derive-output.txt"))
+
+    def test_check_notice_lists_the_access_files(self):
+        c = self.check
+        note = c[c.index("- name: Note derived files carried by the pull request"):]
+        self.assertIn("git status --porcelain search/ data/graph/ .github/CODEOWNERS", note)
+        self.assertIn("data/graph/edit-access.json", note)
+        self.assertIn(".github/CODEOWNERS", note)
+        self.assertNotIn("contributors.json is optional to the gate", c)
 
 
 class TestGoLiveWorkflow(unittest.TestCase):
