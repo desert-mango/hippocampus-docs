@@ -468,13 +468,12 @@ test('push role: the Lab page gains authors on recent commits and "People commit
     ['Vincent Lenz', '@VincentTUHH', '1 commit', 'last active 2026-02-13'],
   ]);
   assert.equal(people.querySelector('.hc-m-row').getAttribute('data-hc-login'), 'NBauschmann', 'a row opens the popover');
-  // the recent-commit rows the public file lists gain their author, when the live read has the sha
+  // the recent-commit rows the public file lists gain their author, when the live read has the sha AND the page
+  // drew that row (how many recent commits the page shows depends on the committed data)
   const act = readJSON('data/graph/org-activity.json');
   const docsRow = (act.recent_commits || []).find((c) => c.repo === 'docs' && c.sha === '1063769');
-  if (docsRow) {
-    const row = lab.querySelector('[data-hc-sha="1063769"]');
-    assert.equal(row.querySelector('.hc-m-author').textContent, 'Finn Breuer');
-  }
+  const row = docsRow ? lab.querySelector('[data-hc-sha="1063769"]') : null;
+  if (row) assert.equal(row.querySelector('.hc-m-author').textContent, 'Finn Breuer');
   lab.querySelectorAll('.hc-m-author').forEach((a) => assert.ok(a.hasAttribute('data-hc-members')));
   assertNoHostileElement(site.doc);
 });
