@@ -932,13 +932,14 @@
   const ACTION_LABEL = { approve: 'Approve', 'request-changes': 'Request changes', merge: 'Merge',
     update: 'Update from main', close: 'Close' };
 
-  function actionsBlock(p, n, sha, epoch, status, files, owners, hasRecords) {
+  function actionsBlock(p, n, sha, epoch, status, files, access, hasRecords) {
     const login = (state.session && state.session.login) || '';
-    // who may approve (Kyle, 2026-10-14): owners come from MAIN's data/projects.json (state.regs), never the proposal's
+    // who may approve (edit access, 2026-10-19): a project's editors come from MAIN's data/graph/edit-access.json
+    // (accessRegistry), never the proposal's
     // every path the proposal touches: a rename's old path too; a list GitHub cut short counts as unknown
     const complete = Array.isArray(files) && !(Number.isInteger(p.changed_files) && files.length < p.changed_files);
     const paths = complete ? files.flatMap((f) => [f && f.filename, f && f.previous_filename].filter((x) => typeof x === 'string')) : null;
-    const keys = C.reviewActionsFor(state.role, p, { login, files: paths && paths.length ? paths : null, projects: owners || null,
+    const keys = C.reviewActionsFor(state.role, p, { login, files: paths && paths.length ? paths : null, access: access || null,
       hasRecords: hasRecords === true });
     if (!keys.length) {
       return h('p', { class: 'cms-muted', text: 'You can read this proposal. Reviewing it needs write access to this site\'s repository.' });
@@ -946,7 +947,7 @@
     const approveNote = state.role && state.role.key === 'push' && keys.indexOf('approve') < 0
       ? h('p', { class: 'cms-muted', 'data-approve-note': true, text: loginOf(p).toLowerCase() === login.toLowerCase()
         ? 'Someone else approves your own proposal.'
-        : 'Approve is for the site\'s maintainers here, or for a project\'s owners on that project\'s pages.' })
+        : 'Approve is for the site\'s maintainers here, or for a project\'s editors on that project\'s pages.' })
       : null;
     const isAuthor = loginOf(p).toLowerCase() === login.toLowerCase();
     const box = keys.indexOf('request-changes') >= 0
@@ -1152,7 +1153,7 @@
       }
     }
     const pages = sha && files ? C.previewPages(files, await headRegistries(sha, files)) : [];
-    const owners = await ownersRegistry();                 // main's data/projects.json: the project owners for Approve
+    const access = await accessRegistry();                 // main's data/graph/edit-access.json: the project editors for Approve
     const vercel = comments && comments.ok ? C.vercelCommentUrl(comments.data) : null;
     // plan-u5: a proposal with a TRUSTED edit-by-edit record (the go-live engine's rule: may approve one of its
     // pages, not the author, no commit on it) is not merged whole: no Merge
@@ -1160,13 +1161,13 @@
     const everyComment = comments && comments.ok && Array.isArray(comments.data) && comments.data.length >= 100
       ? await allComments(n).catch((e) => { if (quiet(e)) throw e; return partial(comments.data); })
       : (comments && comments.ok && Array.isArray(comments.data) ? comments.data : partial([]));
-    const hasRecords = await trustedRecordExists(p, files, everyComment, owners);
+    const hasRecords = await trustedRecordExists(p, files, everyComment, access);
     put([
       title, note, prFacts(p, n, files), badgeNotes(files),
       ...statusBlock(status, notes),
       vercel ? h('p', null, link(vercel, 'Vercel\'s preview comment'), ' (a deploy preview, when Vercel made one)') : null,
       showOnPage(n, sha, files, pages, C.previewScope(files)),
-      actionsBlock(p, n, sha, epoch, status, files, owners, hasRecords),
+      actionsBlock(p, n, sha, epoch, status, files, access, hasRecords),
       h('h3', { class: 'hc-card-title', text: 'Files changed' }), filesBlock(files),
     ]);
     markPage();
@@ -1208,7 +1209,7 @@
         h('dt', { text: 'Admin' }), h('dd', { text: 'everything, and managing who can edit' }),
         h('dt', { text: 'Maintainer' }), h('dd', { text: 'reviews and merges proposals' }),
         h('dt', { text: 'Editor' }), h('dd', { text: 'edits pages and proposes changes; approves and merges only on the '
-          + 'pages of a project it owns (the project\'s owners list), never its own proposal' }),
+          + 'pages of a project it can edit (commits in the project\'s repos, or added by an admin), never its own proposal' }),
         h('dt', { text: 'Read-only' }), h('dd', { text: 'reads proposals and previews' })),
       h('p', { class: 'cms-muted', text: 'A new picture also changes the shared image list, so a maintainer approves it, '
         + 'even on a project page.' }),
@@ -1233,24 +1234,47 @@
     return state.regs;
   }
 
-  /* The project owners (Kyle, 2026-10-14) from MAIN's data/projects.json, read through GitHub: read
-     again when a proposal is drawn more than a minute after the last read, so an owner an admin added or
-     removed shows here without a reload. A read that fails gives null: no owner's Approve until one succeeds.
-     -> the document or null. */
-  const OWNERS_TTL_MS = 60 * 1000;
-  let ownersRead = { at: 0, doc: null };
-  async function ownersRegistry() {
-    if (ownersRead.doc && Date.now() - ownersRead.at < OWNERS_TTL_MS) return ownersRead.doc;
+  /* Who can edit which project (edit access, Kyle, 2026-10-19): MAIN's data/graph/edit-access.json, read
+     through GitHub. tools/build_edit_access.py builds it from commits plus the admins' add and remove lists;
+     this file only reads it (HCCore.accessFor). Read again when it is needed more than a minute after the
+     last read, so a change shows here without a reload. A read that fails gives null: no editor's Approve
+     until one succeeds. -> the document or null. */
+  const ACCESS_FILE = 'data/graph/edit-access.json';
+  const ACCESS_TTL_MS = 60 * 1000;
+  let accessRead = { at: 0, doc: null, gen: -1 };
+  async function accessRegistry() {
+    const gen = sessionGen.current();
+    if (accessRead.doc && accessRead.gen === gen && Date.now() - accessRead.at < ACCESS_TTL_MS) return accessRead.doc;
     // main's own file through GitHub (pinned to main's head now), never the copy the hosting deployment serves:
-    // a preview deployment of a branch must not be able to name new owners
+    // a preview deployment of a branch must not be able to name new editors
     let doc = null;
     try {
       const sha = await C.resolveRef(state.client, 'main');
-      const answer = await sessionCache().get(sha, 'data/projects.json');
+      const answer = await sessionCache().get(sha, ACCESS_FILE);
       doc = answer && answer.ok ? JSON.parse(answer.text) : null;
     } catch (e) { doc = null; }
-    ownersRead = { at: doc ? Date.now() : 0, doc };          // a failed read fails closed: no owner rights until it reads
+    if (!isPlain(doc)) doc = null;
+    accessRead = { at: doc ? Date.now() : 0, doc, gen };      // a failed read fails closed: no editor rights until it reads
     return doc;
+  }
+  const sessionLogin = () => (state.session && typeof state.session.login === 'string' ? state.session.login : '');
+  const projectIdOf = (page) => {
+    const m = page ? /^project\/([a-z0-9][a-z0-9-]{0,80})$/.exec(String(page.pageId)) : null;
+    return m ? m[1] : null;
+  };
+  /* The Changes tab's header on a project page: one line, what you can do on this project (HCCore.accessFor).
+     Hidden until the access file is read; a failed read shows nothing (unless you edit every project). */
+  function accessLine(projectId) {
+    const line = h('p', { class: 'hc-access-line', role: 'status', hidden: true });
+    const gen = sessionGen.current();
+    accessRegistry().then((doc) => {
+      if (!sessionGen.isCurrent(gen)) return;
+      const a = C.accessFor(doc, projectId, sessionLogin(), state.role);
+      if (!doc && a.why !== 'site-wide') return;
+      line.textContent = a.text;
+      line.hidden = false;
+    });
+    return line;
   }
 
   // ------------------------------------------------------------ the editor ---
@@ -1359,7 +1383,7 @@
       draftList,
       h('h2', { text: 'Registries (raw JSON)' }),
       h('ul', { class: 'hc-links' }, ...C.RAW_REGISTRIES.map((f) => h('li', null, link(`#/edit/${f.slice(0, -5)}`, f)))),
-      // each project's own facts (2026-10-14): its owners edit and approve these; the list above stays admin-owned
+      // each project's own facts (2026-10-14): its editors (data/graph/edit-access.json) edit and approve these; the list above stays admin-owned
       projectFacts.length ? h('h2', { text: 'Project facts (each project\'s own file)' }) : null,
       projectFacts.length ? h('ul', { class: 'hc-links' }, ...projectFacts.map((x) => h('li', null,
         link(`#/edit/data/projects/${x.id}`, `${x.name} — ${C.projectFactsFile(x.id)}`)))) : null,
@@ -1768,8 +1792,8 @@
     paint(epoch, [
       backToChanges(),
       h('h1', { text: 'New project' }),
-      h('p', { class: 'cms-muted', text: 'A project is one entry in data/projects.json (its id and owners), its facts file '
-        + 'data/projects/<id>.json and one page of Markdown. A new project needs a site admin\'s approval; after that its owners '
+      h('p', { class: 'cms-muted', text: 'A project is one entry in data/projects.json (its id and its add and remove lists), its facts file '
+        + 'data/projects/<id>.json and one page of Markdown. A new project needs a site admin\'s approval; after that its editors '
         + 'look after it. The draft stays in this browser until you propose it.' }),
       h('div', { class: 'cms-form' },
         own.length ? labelled('Start from', f.base, 'Your open proposal gets one more commit; the live site starts a new proposal.') : null,
@@ -3404,11 +3428,11 @@
     const head = headShaOf(pull);
     if (!head) return;
     const base = await mergeBaseOf(main, head);
-    const [baseText, headText, mainText, list, commits, projects] = await Promise.all([
+    const [baseText, headText, mainText, list, commits, access] = await Promise.all([
       textAt(base, page.file, true), textAt(head, page.file, true), textAt(main, page.file, false),
       allComments(n).catch((e) => { if (quiet(e)) throw e; return []; }),
       committersOf(n).catch((e) => { if (quiet(e)) throw e; return null; }),
-      ownersRegistry()]);
+      accessRegistry()]);
     const edits = await C.proposalEdits(page.file, baseText, headText, mainText);
     if (mine !== ed.loads || ed.pv !== pv || !edits) return;
     const talk = await loadTalk(n).catch((e) => { if (quiet(e)) throw e; return { comments: [], resolved: new Map(), ok: false }; });
@@ -3423,7 +3447,7 @@
     const me = String((state.session && state.session.login) || '').toLowerCase();
     const myRole = ROLE_NAME[state.role && state.role.key] || 'read';
     const rule = (login, permission) => !committers.has(login)
-      && C.mayApproveEdit({ login, permission, path: page.file, projects, author });
+      && C.mayApproveEdit({ login, permission, path: page.file, access, author });
     rail.data = { n, pull, file: page.file, head, base, baseText, headText, edits, comments: list, author, talk,
       eligible: C.proposalEligible(pull, pv.files), trusted: (login) => rule(login, roles.get(login)),
       may: () => Boolean(me) && rule(me, myRole), main };
@@ -3469,7 +3493,7 @@
     return out;
   }
 
-  async function trustedRecordExists(pull, files, comments, projects) {
+  async function trustedRecordExists(pull, files, comments, access) {
     const author = loginOf(pull).toLowerCase();
     if (comments && comments.partial === true && C.proposalEligible(pull, files)) return true;   // unknown: no Merge here
     const recs = C.parseRecords(comments, { author }).list;
@@ -3495,7 +3519,7 @@
       if (committers.has(r.login)) continue;
       const role = await roleNameOf(r.login).catch(() => 'none');
       if (files.some((f) => r.keys.some((k) => keysOf.get(f.filename).has(k))
-        && C.mayApproveEdit({ login: r.login, permission: role, path: f.filename, projects, author }))) return true;
+        && C.mayApproveEdit({ login: r.login, permission: role, path: f.filename, access, author }))) return true;
     }
     return false;
   }
@@ -4380,6 +4404,8 @@
     }
     out.push(h('p', { class: 'cms-meta' }, h('code', { text: page.file }), ' · ',
       link(C.pencilUrl(page.file), 'edit on github.com instead')));
+    const projectId = projectIdOf(page);
+    if (projectId) out.push(accessLine(projectId));
     if (!canEdit()) {
       out.push(h('p', { class: 'cms-muted' }, 'View only: changing pages needs write access to this site\'s '
         + 'repository. You can still ', link(C.pencilUrl(page.file), 'propose a change on github.com'), '.'));
