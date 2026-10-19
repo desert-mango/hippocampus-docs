@@ -748,7 +748,7 @@
         if (right.canPublish !== true) refused = `Not merged: ${C.whoCanPublishText(right, data.projects)}`;
       }
     } catch (e) {
-      if (quiet(e)) return;
+      if (quiet(e)) { ui.buttons.forEach((b) => { b.disabled = false; }); return; }
       failed = `Nothing was sent: ${(e && e.message) || e}.`;
     } finally {
       acting = false;

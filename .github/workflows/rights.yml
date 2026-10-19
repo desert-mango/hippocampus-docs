@@ -22,9 +22,11 @@
 #              it): the pushed copy judges, and the log says so.
 #   abnormal   a forced push, an all-zeros BEFORE, or a BEFORE that cannot be
 #              read: main's history was rewritten, so the commits cannot be
-#              listed. Red unless the pusher is an Admin or Maintainer; the
-#              script is asked only that one question (--role-only), so it can
-#              never turn red into a pass for an Editor.
+#              listed. Red unless the pusher is an Admin or Maintainer. That
+#              one question is asked by THIS shell step (gh api, the role_name
+#              of the pusher), never by the pushed audit code, so a push that
+#              rewrites history and the audit together still cannot pass
+#              itself.
 #
 # The job name `rights-audit` is load-bearing: the Editor's Review tab looks
 # the check run up by that name (AUDIT_CHECK_NAME in js/cms-core.js). Do not
@@ -82,27 +84,28 @@ jobs:
           elif [ "$before_ok" = no ]; then
             abnormal="the previous commit cannot be read"
           fi
+          if [ -n "$abnormal" ]; then
+            # Decided here, at the workflow's own trust level: no pushed code
+            # runs on this path. gh reads the pusher's role with the job token.
+            echo "abnormal push: $abnormal; only an Admin or Maintainer may push like this"
+            role=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$GITHUB_ACTOR/permission" --jq .role_name 2>/dev/null || echo "unreadable")
+            case "$role" in
+              admin|maintain)
+                echo "$GITHUB_ACTOR is an Admin or Maintainer ($role): passed"
+                exit 0 ;;
+            esac
+            echo "::error title=rights-audit::main's history was rewritten or the audit could not read the previous commit ($abnormal; pusher $GITHUB_ACTOR has role '$role', not admin or maintain)"
+            exit 1
+          fi
           # Which copy of the audit judges: BEFORE's when it has one.
-          if [ "$before_ok" = yes ] && git cat-file -e "$BEFORE:tools/rights_audit.mjs" 2>/dev/null; then
+          if git cat-file -e "$BEFORE:tools/rights_audit.mjs" 2>/dev/null; then
             git show "$BEFORE:tools/rights_audit.mjs" > "$RUNNER_TEMP/audit/tools/rights_audit.mjs"
             git show "$BEFORE:js/cms-core.js" > "$RUNNER_TEMP/audit/js/cms-core.js"
             echo "judged by the audit code at ${BEFORE:0:7}"
           else
-            # bootstrap (BEFORE readable, no audit yet), or the abnormal path,
-            # which uses this copy only to ask --role-only.
+            # bootstrap: BEFORE is readable but has no audit yet (the push that ships it)
             cp tools/rights_audit.mjs "$RUNNER_TEMP/audit/tools/rights_audit.mjs"
             cp js/cms-core.js "$RUNNER_TEMP/audit/js/cms-core.js"
-            if [ -z "$abnormal" ]; then
-              echo "bootstrap: judged by the pushed audit code"
-            fi
-          fi
-          if [ -n "$abnormal" ]; then
-            echo "abnormal push: $abnormal; only an Admin or Maintainer may push like this"
-            if node "$RUNNER_TEMP/audit/tools/rights_audit.mjs" --role-only "$GITHUB_ACTOR"; then
-              echo "$GITHUB_ACTOR is an Admin or Maintainer: passed"
-              exit 0
-            fi
-            echo "::error title=rights-audit::main's history was rewritten or the audit could not read the previous commit ($abnormal; pusher $GITHUB_ACTOR is not an Admin or Maintainer, or the role could not be read)"
-            exit 1
+            echo "bootstrap: judged by the pushed audit code"
           fi
           node "$RUNNER_TEMP/audit/tools/rights_audit.mjs"

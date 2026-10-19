@@ -320,7 +320,10 @@ github.com. Nothing blocks that on purpose (it was decided not to add branch pro
 lab member never meets a locked door). The audit makes such a publish visible afterwards; it
 does not prevent it. The audit's own rules are judged from the commit before the push, so a
 push cannot change the code that judges it — except the workflow file itself, which Desert
-Mango reviews like every other change to the site's code.
+Mango reviews like every other change to the site's code. Two more things it cannot see: a
+push to main made by a robot (a workflow a member adds on their own branch could push as
+`github-actions[bot]`, and robot pushes start no audit), and a history rewrite judged only by
+the pusher's role. Both are visible on the repository's own pages, not in the Proposals tab.
 
 **If your commits are not counted.** The counts come from GitHub's public contributor
 statistics for the lab's organisation. They refresh once a day. A commit made under another

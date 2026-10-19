@@ -75,6 +75,15 @@ const SHA_RE = /^[0-9a-f]{7,64}$/;
 const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 30; // GitHub lists at most 3000 files of a pull request
+/* Every output line is one line: a file name or a GitHub string may hold a
+   newline or a "%", and a newline could forge a "::warning" / "::error" /
+   "::stop-commands" command of its own. The command prefix is ours; the rest
+   is escaped the way GitHub escapes annotation data (%25, %0D, %0A). */
+const escapeData = (s) => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+export function oneLine(s) {
+  const m = /^(::[a-z-]+ title=[^:\r\n]*::)([\s\S]*)$/.exec(String(s));
+  return m ? m[1] + escapeData(m[2]) : escapeData(s);
+}
 const ERROR = `::error title=${AUDIT_CHECK_NAME}::`;
 const WARNING = `::warning title=${UNJUDGED_TITLE}::`;
 const BROKEN = '— the audit itself is broken';
@@ -157,7 +166,7 @@ async function readRole(reader, login, cache) {
 /* -> {exitCode, role, apiCalls, lines} for `--role-only <login>`. */
 export async function roleOnly({ fetch = globalThis.fetch, env = {}, login, log = () => {} } = {}) {
   const lines = [];
-  const say = (s) => { lines.push(s); log(s); };
+  const say = (s) => { lines.push(oneLine(s)); log(oneLine(s)); };
   const problem = repoProblem(env);
   if (problem) { say(`${ERROR}${problem}`); return { exitCode: 2, role: null, apiCalls: 0, lines }; }
   if (typeof login !== 'string' || !LOGIN_RE.test(login)) {
@@ -210,7 +219,7 @@ function verdictText(v) {
    trouble: every failure is a line and an exit code. */
 export async function audit({ fetch = globalThis.fetch, git = defaultGit, env = {}, log = () => {} } = {}) {
   const lines = [];
-  const say = (s) => { lines.push(s); log(s); }; // resolved lines and annotations
+  const say = (s) => { lines.push(oneLine(s)); log(oneLine(s)); }; // resolved lines and annotations, one line each
   const note = (s) => log(s); // progress, log only
   const red = [];
   const fail = (msg) => { red.push(msg); say(`${ERROR}${msg}`); };

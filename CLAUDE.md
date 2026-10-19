@@ -91,7 +91,11 @@ Notes on the rows (agents):
   the audit and the rule from the BEFORE commit, so a push cannot change the code that judges
   it (the YAML itself always comes from the pushed commit — a named limit, caught by the code
   review every `.github/` change gets). Forced pushes and an unreadable BEFORE are red unless
-  the pusher is an Admin or Maintainer. The Editor's Proposals home shows the newest failed
+  the pusher is an Admin or Maintainer — that role is read by the workflow's shell step with
+  `gh api`, never by pushed code. Second named limit: a push made with a workflow token
+  (`github-actions[bot]`) starts no workflow, so a member's own-branch workflow that pushes
+  to `main` is never audited; the Review tab's missing-audit line skips bot derive commits by
+  committer AND message prefix, both forgeable. The Editor's Proposals home shows the newest failed
   runs ("Published outside the rules"), a missing run, and unjudged commits; nothing pages
   anyone. What is NOT enforced: GitHub itself still lets any write collaborator merge or push
   on github.com (branch protection was declined, 2026-09-06 — never re-propose it); the

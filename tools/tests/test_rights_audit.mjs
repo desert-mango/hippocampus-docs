@@ -47,11 +47,12 @@
        the token sent as a bearer header
      - rights.yml: job id and name == AUDIT_CHECK_NAME, the actor guard, the
        read-only permissions, fetch-depth 0, the BEFORE-copy `git show` lines,
-       the bootstrap echo, the --role-only branch, FORCED / all-zeros handling
+       the bootstrap echo, the shell-side gh role check of the abnormal path (no
+       --role-only, no pushed code there), FORCED / all-zeros handling
      - rights.yml's shell step run for real (bash, a scratch git repo, a stub
        node): a normal push runs the BEFORE copy; bootstrap only when BEFORE
        is readable and lacks the audit; a forced push, an unreadable BEFORE
-       and an all-zeros BEFORE ask only --role-only: red for an Editor or a
+       and an all-zeros BEFORE ask only gh for the pusher's role: red for an Editor or a
        failed read, pass for an Admin (A11)
 
      node --test tools/tests/test_rights_audit.mjs
@@ -65,7 +66,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-import { audit, roleOnly, main, roleFromPermissionDoc } from '../rights_audit.mjs';
+import { audit, roleOnly, main, roleFromPermissionDoc, oneLine } from '../rights_audit.mjs';
+const ERROR_PREFIX = '::error title=rights-audit::';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -560,6 +562,16 @@ test('an empty push (BEFORE..AFTER lists no commits) passes with nothing to judg
   assert.equal(r.apiCalls, 0);
 });
 
+test('output lines are one line each: a file name holding a newline cannot forge an annotation', () => {
+  assert.equal(oneLine('plain'), 'plain');
+  assert.equal(oneLine('a\nb%c\r'), 'a%0Ab%25c%0D');
+  const forged = `${ERROR_PREFIX}x content/evil.md\n::warning title=rights-audit: unjudged::fake`;
+  const out = oneLine(forged);
+  assert.ok(out.startsWith(ERROR_PREFIX), out);
+  assert.doesNotMatch(out, /\n/);
+  assert.ok(out.includes('%0A::warning title=rights-audit: unjudged::fake'), out);
+});
+
 // ------------------------------------------------------- rights.yml ---
 
 test('rights.yml: the job, its guard and permissions, and the BEFORE-copy / bootstrap / role-only branches', () => {
@@ -593,7 +605,10 @@ test('rights.yml: the job, its guard and permissions, and the BEFORE-copy / boot
   assert.ok(code.includes('git show "$BEFORE:tools/rights_audit.mjs" > "$RUNNER_TEMP/audit/tools/rights_audit.mjs"'));
   assert.ok(code.includes('git show "$BEFORE:js/cms-core.js" > "$RUNNER_TEMP/audit/js/cms-core.js"'));
   assert.match(code, /echo "bootstrap: judged by the pushed audit code"/);
-  assert.match(code, /node "\$RUNNER_TEMP\/audit\/tools\/rights_audit\.mjs" --role-only "\$GITHUB_ACTOR"/);
+  // the abnormal path asks GitHub from the shell (the job token), never pushed code
+  assert.match(code, /role=\$\(gh api "repos\/\$GITHUB_REPOSITORY\/collaborators\/\$GITHUB_ACTOR\/permission" --jq \.role_name/);
+  assert.match(code, /^ {14}admin\|maintain\)$/m);
+  assert.doesNotMatch(code, /--role-only/);
   assert.ok(code.includes("main's history was rewritten or the audit could not read the previous commit"));
   assert.match(code, /^ {10}node "\$RUNNER_TEMP\/audit\/tools\/rights_audit\.mjs"$/m);
   // ONE shell step after the checkout
@@ -601,12 +616,14 @@ test('rights.yml: the job, its guard and permissions, and the BEFORE-copy / boot
 });
 
 /* The workflow's one shell step, run for real (bash + a scratch git repo),
-   with a stub `node` that records how it was called and answers --role-only
-   with ROLE_EXIT. Pins A11: forced push by an Editor -> red; an unreadable
-   BEFORE -> red for an Editor; all zeros -> red for an Editor; an Admin
-   passes those; bootstrap only when the audit is missing at a readable
-   BEFORE; otherwise the BEFORE copy judges. */
-function runStep({ before, forced = 'false', roleExit = 3, setup }) {
+   with a stub `node` that records how it was called and a stub `gh` that
+   answers the permission read with ROLE (a role_name, or 'FAIL' for a failed
+   read). Pins A11: forced push by an Editor -> red; an unreadable BEFORE ->
+   red for an Editor; all zeros -> red for an Editor; an Admin passes those;
+   on every abnormal path NO node (no pushed code) runs — the shell asks gh;
+   bootstrap only when the audit is missing at a readable BEFORE; otherwise
+   the BEFORE copy judges. */
+function runStep({ before, forced = 'false', role = 'write', setup }) {
   const y = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'rights.yml'), 'utf8');
   const lines = y.split('\n');
   const at = lines.findIndex((l) => /^ {8}run: \|$/.test(l));
@@ -632,17 +649,24 @@ function runStep({ before, forced = 'false', roleExit = 3, setup }) {
     fs.writeFileSync(path.join(repo, rel), text);
   } });
   const calls = path.join(dir, 'node-calls');
-  fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh\necho "$*" >> "${calls}"\ncase "$2" in --role-only) exit ${roleExit};; esac\nexit 0\n`);
+  fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh\necho "$*" >> "${calls}"\nexit 0\n`);
   fs.chmodSync(path.join(bin, 'node'), 0o755);
+  const ghCalls = path.join(dir, 'gh-calls');
+  fs.writeFileSync(path.join(bin, 'gh'), role === 'FAIL'
+    ? `#!/bin/sh\necho "$*" >> "${ghCalls}"\necho "gh: HTTP 404" >&2\nexit 1\n`
+    : `#!/bin/sh\necho "$*" >> "${ghCalls}"\necho "${role}"\n`);
+  fs.chmodSync(path.join(bin, 'gh'), 0o755);
   fs.writeFileSync(path.join(dir, 'step.sh'), body.join('\n'));
   const r = spawn('bash', [path.join(dir, 'step.sh')], {
     cwd: repo, encoding: 'utf8',
     env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: tmp, GITHUB_ACTOR: 'someone',
+      GITHUB_REPOSITORY: 'desert-mango/hippocampus-docs',
       BEFORE: typeof before === 'function' ? before(shas) : before, FORCED: forced },
   });
   const called = fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : [];
+  const gh = fs.existsSync(ghCalls) ? fs.readFileSync(ghCalls, 'utf8').trim().split('\n') : [];
   const copy = (rel) => (fs.existsSync(path.join(tmp, 'audit', rel)) ? fs.readFileSync(path.join(tmp, 'audit', rel), 'utf8') : null);
-  const res = { status: r.status, out: r.stdout + r.stderr, called, copy, tmp };
+  const res = { status: r.status, out: r.stdout + r.stderr, called, gh, copy, tmp };
   return { ...res, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -688,17 +712,17 @@ for (const [label, opts] of [
   ['an unreadable BEFORE', { before: 'deadbeef'.repeat(5) }],
   ['an all-zeros BEFORE', { before: '0'.repeat(40) }],
 ]) {
-  test(`rights.yml step, ${label}: red for an Editor, pass for an Admin, never the full audit`, () => {
-    for (const [roleExit, status] of [[3, 1], [2, 1], [0, 0]]) {
-      const r = runStep({ ...opts, roleExit, setup: twoCommits });
+  test(`rights.yml step, ${label}: red for an Editor, pass for an Admin or Maintainer, never any node`, () => {
+    for (const [role, status] of [['write', 1], ['read', 1], ['FAIL', 1], ['admin', 0], ['maintain', 0]]) {
+      const r = runStep({ ...opts, role, setup: twoCommits });
       try {
-        assert.equal(r.status, status, `${label} role exit ${roleExit}: ${r.out}`);
-        assert.equal(r.called.length, 1, r.called.join('\n'));
-        assert.match(r.called[0], /rights_audit\.mjs --role-only someone$/);
+        assert.equal(r.status, status, `${label} role ${role}: ${r.out}`);
+        // the pusher's role comes from gh in the shell; NO pushed code runs (B1 of the ship review)
+        assert.deepEqual(r.called, [], `node ran on the abnormal path: ${r.called.join('\n')}`);
+        assert.deepEqual(r.gh, ['api repos/desert-mango/hippocampus-docs/collaborators/someone/permission --jq .role_name']);
+        assert.equal(r.copy('tools/rights_audit.mjs'), null, 'no audit copy is made on the abnormal path');
         assert.doesNotMatch(r.out, /bootstrap/);
         if (status) assert.match(r.out, /::error title=rights-audit::main's history was rewritten or the audit could not read the previous commit/);
-        // forced with a readable BEFORE: the role question goes to the BEFORE copy
-        if (label === 'a forced push') assert.equal(r.copy('tools/rights_audit.mjs'), 'OLD AUDIT\n');
       } finally { r.cleanup(); }
     }
   });
