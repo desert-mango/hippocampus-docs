@@ -295,6 +295,58 @@ class CodeownersTest(unittest.TestCase):
             self.assertEqual(run.returncode, 1, run.stdout[-600:])
             self.assertIn(".github/CODEOWNERS: not in step with data/graph/edit-access.json", run.stdout)
 
+    def copy_tree(self, tmp):
+        import shutil
+        dst = Path(tmp) / "repo"
+        shutil.copytree(ROOT, dst, ignore=shutil.ignore_patterns(".git", "graphify-out", "node_modules"))
+        return dst
+
+    def gate(self, dst):
+        import subprocess
+        run = subprocess.run([sys.executable, str(dst / "tools" / "check.py")], capture_output=True, text=True)
+        return run, [l for l in run.stdout.splitlines() if l.startswith("  ✗")]
+
+    def test_check_py_is_red_without_edit_access_json(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = self.copy_tree(tmp)
+            (dst / "data" / "graph" / "edit-access.json").unlink()
+            run, red = self.gate(dst)
+            self.assertEqual(run.returncode, 1, run.stdout[-600:])
+            self.assertIn("  ✗ data/graph/edit-access.json: missing — run python3 tools/derive.py "
+                          "(it builds it and .github/CODEOWNERS)", red)
+
+    def test_check_py_is_red_without_codeowners(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = self.copy_tree(tmp)
+            (dst / ".github" / "CODEOWNERS").unlink()
+            run, red = self.gate(dst)
+            self.assertEqual(run.returncode, 1, run.stdout[-600:])
+            self.assertIn("  ✗ .github/CODEOWNERS: missing — run python3 tools/build_codeowners.py", red)
+
+    def test_removing_a_project_never_turns_access_data_red(self):
+        """Design D4: a pull request that removes a project cannot rebuild contributors.json (network) nor
+        commit it (check.yml's guard). Other checks may still be red until derive runs (the wiki graph
+        names the page); the access data never is: its leftovers are notes."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = self.copy_tree(tmp)
+            pid = "holiday-fun"
+            p = dst / "data" / "projects.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["projects"] = [e for e in doc["projects"] if e["id"] != pid]
+            p.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+            (dst / "data" / "projects" / f"{pid}.json").unlink()
+            (dst / "content" / "projects" / f"{pid}.md").unlink()
+            run, red = self.gate(dst)
+            self.assertFalse([l for l in red if "contributors" in l or "edit-access" in l or "CODEOWNERS" in l],
+                             red)
+            # the gate reached sections 10 and 10b (their notes are printed), so the silence above is real
+            self.assertIn(f"note: data/graph/contributors.json: '{pid}' is not a project id of data/projects.json",
+                          run.stdout)
+            self.assertIn(f"note: data/graph/edit-access.json: '{pid}' is not in data/projects.json", run.stdout)
+
     def test_check_py_notes_an_extra_project_in_edit_access_and_stays_quiet_on_it(self):
         """A project removal merged by a pull request must not turn main red before derive runs (design D4)."""
         import shutil

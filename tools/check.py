@@ -1547,7 +1547,7 @@ def check_contributor_commits(where, pid, bucket, out):
     return commits
 
 
-def check_contributors(contributors, projects):
+def check_contributors(contributors, projects, notes=None):
     """data/graph/contributors.json, when it exists, is address-free and sorted.
 
     The file is a gated artifact: a checkout without it is fine (None), and the
@@ -1585,18 +1585,24 @@ def check_contributors(contributors, projects):
         return out
     project_ids = {p["id"] for p in projects.get("projects", [])
                    if isinstance(p, dict)}
+    # A bucket for a project the index no longer lists is a NOTE, never red
+    # (design D4, 2026-10-19): a pull request that removes a project can
+    # neither rebuild contributors.json (network) nor commit it (check.yml's
+    # guard), and build_edit_access.py ignores such a bucket; the next
+    # contributor build drops it. Its shape is still checked below.
     for pid in sorted(set(buckets) - project_ids):
-        out.append(f"{where}: '{pid}' is not a project id of data/projects.json — "
-                   f"re-run tools/build_contributors.py")
+        if notes is not None:
+            notes.append(f"{where}: '{pid}' is not a project id of data/projects.json "
+                         f"(the next contributor build drops it)")
     # A project WITHOUT a bucket is allowed: it is the "never built yet" state
     # (build_contributors.py's docstring tells it apart from "nobody found" =
     # an empty list, and js/graph.js renders nothing for it). The bucket cannot
     # exist yet on a pull request that adds a project: build_contributors.py
     # needs the network, so it stays off the offline PR path and derive.yml
     # fills the bucket only after the merge (plan D4). Requiring it here would
-    # make every project-adding PR red. A bucket for a project that no longer
-    # exists, and a malformed bucket, stay red.
-    for pid in sorted(set(buckets) & project_ids):
+    # make every project-adding PR red. A malformed bucket stays red, also one
+    # for a project that no longer exists (that bucket itself is only a note).
+    for pid in sorted(buckets):
         bucket = buckets[pid]
         if not isinstance(bucket, dict):
             out.append(f"{where}: '{pid}' must be an object with a 'contributors' "
@@ -2270,7 +2276,7 @@ def main():
         err(f"{GRAPH}/contributors.json: top level must be a JSON object, got "
             f"{type(contributors).__name__} — re-run tools/build_contributors.py")
     else:
-        for msg in check_contributors(contributors, projects):
+        for msg in check_contributors(contributors, projects, notes):
             err(msg)
 
     # ---- 10b. edit access + .github/CODEOWNERS ----

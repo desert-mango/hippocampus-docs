@@ -558,10 +558,21 @@ class TestContributors(GraphTestCase):
         self.w.contributors["org"] = "SomeoneElse"
         self.assertRed(self.w.contribs(), "expected 'HippoCampusRobotics'")
 
-    def test_unknown_project_key_is_red(self):
+    def test_unknown_project_key_is_a_note_never_red(self):
+        # design D4 (2026-10-19): a pull request that removes a project cannot
+        # rebuild contributors.json (network) nor commit it (check.yml's guard),
+        # so its leftover bucket must not turn the gate red; derive drops it
         self.w.contributors["projects"]["ghost"] = {"contributors": [],
                                                     "repos": [], "commits": {}}
-        self.assertRed(self.w.contribs(), "'ghost' is not a project id")
+        notes = []
+        self.assertEqual(check.check_contributors(self.w.contributors, self.w.projects, notes), [])
+        self.assertEqual(notes, ["data/graph/contributors.json: 'ghost' is not a project id of "
+                                 "data/projects.json (the next contributor build drops it)"])
+        self.assertEqual(self.w.contribs(), [], "no notes list: still never red")
+
+    def test_unknown_project_bucket_is_still_shape_checked(self):
+        self.w.contributors["projects"]["ghost"] = {"contributors": []}
+        self.assertRed(self.w.contribs(), "'ghost' is missing key(s)")
 
     def test_missing_project_bucket_is_green(self):
         # "never built yet": a PR that adds a project cannot have its bucket —
@@ -574,14 +585,13 @@ class TestContributors(GraphTestCase):
         self.w.projects["projects"].append({"id": "fresh"})
         self.assertEqual(self.w.contribs(), [])
 
-    def test_extra_bucket_still_red_after_rule_change(self):
+    def test_extra_bucket_without_the_real_one_is_green_with_a_note(self):
         del self.w.contributors["projects"]["core"]
         self.w.contributors["projects"]["ghost"] = {"contributors": [],
                                                     "repos": [], "commits": {}}
-        msgs = self.w.contribs()
-        self.assertEqual(msgs, [
-            "data/graph/contributors.json: 'ghost' is not a project id of "
-            "data/projects.json — re-run tools/build_contributors.py"])
+        notes = []
+        self.assertEqual(check.check_contributors(self.w.contributors, self.w.projects, notes), [])
+        self.assertEqual(len(notes), 1, notes)
 
     def test_malformed_bucket_still_red(self):
         self.w.contributors["projects"]["core"] = ["not", "an", "object"]
