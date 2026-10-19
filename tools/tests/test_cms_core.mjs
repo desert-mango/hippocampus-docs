@@ -1563,6 +1563,97 @@ test('edit access: Approve and Merge for Write only inside projects that list it
   assert.equal(C.mayApproveEdit({ ...base, permission: 'admin', path: 'content/setup/x.md', login: 'stranger' }), true);
 });
 
+test('accessRequestDraft: one change to data/projects.json, formatted like the file', () => {
+  const t = ACCESS_INDEX_TEXT;
+  let out = C.accessRequestDraft(t, 'scalar-field', 'New-Person', 'add');
+  assert.equal(out.problem, null);
+  const want = JSON.parse(t);
+  want.projects[1].add.push('New-Person');
+  assert.equal(out.text, C.formatLike(t, want), 'the only change is the one login');
+  out = C.accessRequestDraft(t, 'core-stack', 'removed-person', 'add');
+  let doc = JSON.parse(out.text);
+  assert.deepEqual([doc.projects[0].add, doc.projects[0].remove], [['added-person', 'removed-person'], ['removed-quiet']],
+    'add takes the login out of remove');
+  out = C.accessRequestDraft(t, 'core-stack', 'Added-Person', 'remove');
+  doc = JSON.parse(out.text);
+  assert.deepEqual([doc.projects[0].add, doc.projects[0].remove], [[], ['removed-person', 'removed-quiet', 'Added-Person']],
+    'remove takes the login out of add (case-insensitive)');
+  out = C.accessRequestDraft(t, 'scalar-field', 'commit-person', 'remove');
+  assert.deepEqual(JSON.parse(out.text).projects[1].remove, ['commit-person']);
+  const noKeys = JSON.stringify({ projects: [{ id: 'core-stack' }] }, null, 1) + '\n';
+  assert.deepEqual(JSON.parse(C.accessRequestDraft(noKeys, 'core-stack', 'x', 'add').text).projects[0], { id: 'core-stack', add: ['x'], remove: [] });
+  const bad = (args, re) => { const o = C.accessRequestDraft(...args); assert.equal(o.text, null); assert.match(o.problem, re, JSON.stringify(args)); };
+  bad([t, 'core-stack', 'added-person', 'add'], /already/);
+  bad([t, 'core-stack', 'Removed-Person', 'remove'], /already/);
+  bad([t, 'nope', 'x', 'add'], /no project/);
+  bad([t, 'core-stack', 'not a login', 'add'], /GitHub login/);
+  bad([t, 'core-stack', '-dash', 'add'], /GitHub login/);
+  bad([t, 'core-stack', 'x', 'grant'], /add or remove/);
+  bad(['{', 'core-stack', 'x', 'add'], /data\/projects\.json/);
+  bad([JSON.stringify({ projects: [{ id: 'core-stack', add: 'x' }] }), 'core-stack', 'y', 'add'], /list/);
+});
+
+test('classifyAccessProposal: judged from the two texts of data/projects.json, never the title', () => {
+  const t = ACCESS_INDEX_TEXT;
+  const row = [{ filename: 'data/projects.json', status: 'modified' }];
+  const head = (id, login, op) => C.accessRequestDraft(t, id, login, op).text;
+  assert.deepEqual(C.classifyAccessProposal(row, t, head('scalar-field', 'new-person', 'add'), 'new-person'),
+    { kind: 'request', changes: [{ login: 'new-person', op: 'add', project: 'scalar-field' }] }, 'a person adding themselves');
+  assert.deepEqual(C.classifyAccessProposal(row, t, head('scalar-field', 'new-person', 'add'), 'an-admin'),
+    { kind: 'change', changes: [{ login: 'new-person', op: 'add', project: 'scalar-field' }] }, 'someone else adding a person');
+  assert.deepEqual(C.classifyAccessProposal(row, t, head('core-stack', 'added-person', 'remove'), 'an-admin'),
+    { kind: 'change', changes: [{ login: 'added-person', op: 'remove', project: 'core-stack' }] });
+  assert.equal(C.classifyAccessProposal(row, t, head('scalar-field', 'new-person', 'add')).kind, 'request', 'no author: a single add');
+  // two changes
+  const two = JSON.parse(t); two.projects[0].add.push('p1'); two.projects[1].remove.push('p2');
+  assert.deepEqual(C.classifyAccessProposal(row, t, JSON.stringify(two), 'x'), { kind: 'change', changes: [
+    { login: 'p1', op: 'add', project: 'core-stack' }, { login: 'p2', op: 'remove', project: 'scalar-field' }] });
+  // lifting a removal reads as add; dropping an added login reads as remove
+  const lift = JSON.parse(t); lift.projects[0].remove = ['removed-quiet']; lift.projects[0].add = [];
+  assert.deepEqual(C.classifyAccessProposal(row, t, JSON.stringify(lift), 'x').changes,
+    [{ login: 'added-person', op: 'remove', project: 'core-stack' }, { login: 'removed-person', op: 'add', project: 'core-stack' }]);
+  // anything else is not an access proposal
+  const not = (files, a, b, why) => assert.equal(C.classifyAccessProposal(files, a, b, 'x'), null, why);
+  not(row, t, t, 'no change');
+  not(row, t, t.replace('Test fixture', 'Changed'), 'the intro changed');
+  const id = JSON.parse(t); id.projects[1].id = 'scalar-field-2'; id.projects[1].add = ['z'];
+  not(row, t, JSON.stringify(id), 'an id changed');
+  const order = JSON.parse(t); order.projects.reverse(); order.projects[0].add = ['z'];
+  not(row, t, JSON.stringify(order), 'the order changed');
+  const more = JSON.parse(t); more.projects.push({ id: 'new-one', add: [], remove: [] });
+  not(row, t, JSON.stringify(more), 'a project added');
+  const extra = JSON.parse(t); extra.projects[1].add = ['z']; extra.projects[1].name = 'sneaky';
+  not(row, t, JSON.stringify(extra), 'another key in an entry');
+  const odd = JSON.parse(t); odd.projects[1].add = 'z';
+  not(row, t, JSON.stringify(odd), 'add is not a list');
+  const badLogin = JSON.parse(t); badLogin.projects[1].add = ['not a login'];
+  not(row, t, JSON.stringify(badLogin), 'not a login');
+  not([{ filename: 'data/projects.json', status: 'modified' }, { filename: 'content/about.md', status: 'modified' }], t,
+    head('scalar-field', 'z', 'add'), 'two files');
+  not([{ filename: 'data/projects.json', status: 'added' }], t, head('scalar-field', 'z', 'add'), 'not modified');
+  not([{ filename: 'data/people.json', status: 'modified' }], t, head('scalar-field', 'z', 'add'), 'another file');
+  not(null, t, head('scalar-field', 'z', 'add'), 'files unread');
+  not(row, null, head('scalar-field', 'z', 'add'), 'no base');
+  not(row, t, '{', 'head not JSON');
+  assert.equal(C.accessProposalTitle({ kind: 'request', login: 'z', name: 'Core software stack' }), 'Edit access request: z for Core software stack');
+  assert.equal(C.accessProposalTitle({ kind: 'change', op: 'add', login: 'z', name: 'Core' }), 'Edit access change: add z to Core');
+  assert.equal(C.accessProposalTitle({ kind: 'change', op: 'remove', login: 'z', name: 'Core' }), 'Edit access change: remove z from Core');
+  assert.equal(C.accessChangeLine({ login: 'z', op: 'add', project: 'core-stack' }), 'z: add on core-stack');
+  assert.equal(C.accessKindLabel('request'), 'Access request');
+  assert.equal(C.accessKindLabel('change'), 'Access change');
+});
+
+test('accessIssueUrl: a prefilled new-issue link on github.com for a read-only member', () => {
+  const u = new URL(C.accessIssueUrl({ login: 'reader-one', projectId: 'core-stack', name: 'Core software stack' }));
+  assert.equal(u.origin + u.pathname, 'https://github.com/desert-mango/hippocampus-docs/issues/new');
+  assert.equal(u.searchParams.get('title'), 'Edit access request: reader-one for Core software stack');
+  const body = u.searchParams.get('body');
+  assert.match(body, /reader-one/);
+  assert.match(body, /core-stack/);
+  assert.match(body, /Core software stack/);
+  assert.match(body, /data\/projects\.json/);
+});
+
 /* Each project's facts in its own file (2026-10-14): a bare index (a proposal's head) still maps every project
    to its page; a facts file maps to its project page; the head registries read the changed projects' facts. */
 test('split projects: bare index -> pages; a facts file -> its project page; head registries merge the changed facts', async () => {
