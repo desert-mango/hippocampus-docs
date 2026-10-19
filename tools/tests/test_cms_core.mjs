@@ -1433,3 +1433,307 @@ test('sign-out: clearSession also removes every hc-org-cache:* key, and nothing 
   const hostile = { get length() { throw new Error('x'); }, key() { throw new Error('x'); }, removeItem() { throw new Error('x'); } };
   assert.doesNotThrow(() => C.clearSession(hostile));
 });
+
+// ------------------------------------------------- per-project rights ---
+/* The rule (per-project edit rights, D1/A4/A5/A7/A8; orchestration contract
+   "S1"): projectRight, proposalRight, rightsText, whoCanPublishText,
+   reviewActionsFor's third argument, and auditLines over the Review tab's
+   three fixed GETs. The audit (tools/rights_audit.mjs) and the Editor both
+   call these, so the truth table lives here. */
+
+const R_ROLE = {
+  admin: C.roleFromPermissions({ admin: true }),
+  maintain: C.roleFromPermissions({ maintain: true }),
+  push: C.roleFromPermissions({ push: true }),
+  read: C.roleFromPermissions({ pull: true }),
+  out: null,
+};
+const RIGHTS = {
+  generated: 'x', org: 'HippoCampusRobotics', note: 'n',
+  projects: {
+    vehicle: {
+      contributors: [{ login: 'Ada', contributions: 7 }],
+      repos: ['firmware', 'hardware', 'sim'],
+      commits: { Ada: { hardware: 5, firmware: 2 }, bob: { sim: 1 } },
+    },
+    acoustics: { contributors: [], repos: ['acoustics'], commits: { bob: { acoustics: 3 } } },
+    paper: { contributors: [], repos: [], commits: {} },
+    solo: { contributors: [], repos: ['solo'], commits: { ada: { solo: 4 } } },
+  },
+};
+const OLD_RIGHTS = { projects: { vehicle: { contributors: [{ login: 'Ada', contributions: 7 }] } } };
+const PROJECTS = { projects: [
+  { id: 'vehicle', name: 'HippoCampus vehicle', file: 'content/projects/vehicle.md' },
+  { id: 'acoustics', name: 'Acoustics', file: 'content/projects/acoustics.md' },
+  { id: 'paper', name: 'Paper', file: 'content/projects/paper.md' },
+  { id: 'solo', file: 'content/projects/solo.md' },
+] };
+
+test('projectRight: admin and maintain can, whatever the data', () => {
+  for (const key of ['admin', 'maintain']) {
+    for (const rights of [RIGHTS, null, OLD_RIGHTS, 'junk']) {
+      const r = C.projectRight(R_ROLE[key], 'nobody', 'vehicle', rights);
+      assert.equal(r.can, true);
+      assert.equal(r.why, key);
+      assert.equal(r.projectId, 'vehicle');
+    }
+  }
+});
+
+test('projectRight: Editor with commits is a contributor; repos, commits, total over the bucket repos only', () => {
+  const r = C.projectRight(R_ROLE.push, 'ada', 'vehicle', RIGHTS);
+  assert.deepEqual(r, { can: true, why: 'contributor', projectId: 'vehicle',
+    repos: ['firmware', 'hardware', 'sim'], commits: { firmware: 2, hardware: 5 }, total: 7 });
+  assert.equal(C.projectRight(R_ROLE.push, '  ADA ', 'vehicle', RIGHTS).why, 'contributor', 'case-insensitive, trimmed');
+  const stray = { projects: { v: { repos: ['a'], commits: { ada: { a: 1, b: 9 } } } } };
+  const s = C.projectRight(R_ROLE.push, 'ada', 'v', stray);
+  assert.deepEqual([s.commits, s.total], [{ a: 1 }, 1], 'a repo outside `repos` is not counted');
+  const outside = { projects: { v: { repos: ['a'], commits: { ada: { b: 9 } } } } };
+  assert.equal(C.projectRight(R_ROLE.push, 'ada', 'v', outside).why, 'no-commits');
+});
+
+test('projectRight: no commits -> no-commits (push) or read; commits without push -> contributor-read-only', () => {
+  const nc = C.projectRight(R_ROLE.push, 'carol', 'vehicle', RIGHTS);
+  assert.deepEqual([nc.can, nc.why, nc.total, nc.commits], [false, 'no-commits', 0, {}]);
+  assert.deepEqual([C.projectRight(R_ROLE.read, 'carol', 'vehicle', RIGHTS).why], ['read']);
+  const ro = C.projectRight(R_ROLE.read, 'Ada', 'vehicle', RIGHTS);
+  assert.deepEqual([ro.can, ro.why, ro.total], [false, 'contributor-read-only', 7]);
+  const out = C.projectRight(null, null, 'vehicle', RIGHTS);
+  assert.deepEqual([out.can, out.why], [false, 'read'], 'signed out');
+  assert.equal(C.projectRight(null, 'ada', 'vehicle', RIGHTS).why, 'contributor-read-only');
+  assert.equal(C.projectRight(R_ROLE.push, '', 'vehicle', RIGHTS).why, 'no-commits');
+});
+
+test('projectRight: no-lab-repos, unknown-project, no-data (missing doc, old shape, junk)', () => {
+  assert.deepEqual([C.projectRight(R_ROLE.push, 'ada', 'paper', RIGHTS).why,
+    C.projectRight(R_ROLE.push, 'ada', 'paper', RIGHTS).can], ['no-lab-repos', false]);
+  assert.equal(C.projectRight(R_ROLE.read, 'ada', 'paper', RIGHTS).why, 'no-lab-repos');
+  assert.equal(C.projectRight(R_ROLE.push, 'ada', 'nope', RIGHTS).why, 'unknown-project');
+  assert.equal(C.projectRight(R_ROLE.push, 'ada', 'v', { projects: { v: 'junk' } }).why, 'unknown-project',
+    'a non-object bucket is missing');
+  for (const doc of [null, undefined, 'x', 7, [], { projects: 'x' }]) {
+    const r = C.projectRight(R_ROLE.push, 'ada', 'vehicle', doc);
+    assert.deepEqual([r.can, r.why, r.repos, r.commits, r.total], [false, 'no-data', [], {}, 0]);
+  }
+  assert.equal(C.projectRight(R_ROLE.push, 'ada', 'vehicle', OLD_RIGHTS).why, 'no-data', 'old shape');
+  assert.equal(C.projectRight(R_ROLE.push, 'ada', 'v', { projects: { v: { repos: ['a'], commits: [] } } }).why, 'no-data');
+  assert.equal(C.projectRight(R_ROLE.push, 'ada', 'v', { projects: { v: { repos: 'a', commits: {} } } }).why, 'no-data');
+  const odd = C.projectRight(R_ROLE.push, 'ada', 'v', { projects: { v: { repos: ['b', 3, 'a'], commits: { ada: { a: 'x', b: -1 } } } } });
+  assert.deepEqual([odd.why, odd.repos, odd.total], ['no-commits', ['a', 'b'], 0], 'bad counts are not commits');
+  assert.doesNotThrow(() => C.projectRight('junk', 42, {}, RIGHTS));
+});
+
+test('proposalRight: admin/maintain always publish, outside empty', () => {
+  for (const key of ['admin', 'maintain']) {
+    const r = C.proposalRight(R_ROLE[key], 'x', ['js/app.js', 'content/projects/vehicle.md'], null, PROJECTS);
+    assert.deepEqual(r, { canPublish: true, why: key, projects: ['vehicle'], outside: [] });
+  }
+});
+
+test('proposalRight: an Editor publishes only their own projects\' story pages (paths and file rows)', () => {
+  const ok = C.proposalRight(R_ROLE.push, 'ada', ['content/projects/vehicle.md', 'content/projects/solo.md'], RIGHTS, PROJECTS);
+  assert.deepEqual(ok, { canPublish: true, why: 'contributor', projects: ['vehicle', 'solo'], outside: [] });
+  const rows = C.proposalRight(R_ROLE.push, 'ada', [{ filename: 'content/projects/vehicle.md' }], RIGHTS, PROJECTS);
+  assert.deepEqual([rows.canPublish, rows.why], [true, 'contributor']);
+  const mixed = C.proposalRight(R_ROLE.push, 'ada', ['content/projects/vehicle.md', 'content/projects/acoustics.md'], RIGHTS, PROJECTS);
+  assert.deepEqual(mixed, { canPublish: false, why: 'outside', projects: ['vehicle', 'acoustics'],
+    outside: [{ file: 'content/projects/acoustics.md', kind: 'other-project', projectId: 'acoustics', why: 'no-commits' }] });
+});
+
+test('proposalRight: each outside kind', () => {
+  const kinds = (files) => C.proposalRight(R_ROLE.push, 'ada', files, RIGHTS, PROJECTS).outside.map((o) => o.kind);
+  assert.deepEqual(kinds(['data/cloudinary-manifest.json']), ['picture-list']);
+  assert.deepEqual(kinds(['data/projects.json']), ['project-facts']);
+  assert.deepEqual(kinds(['js/cms-core.js', 'tools/rights_audit.mjs', '.github/workflows/rights.yml', 'index.html']),
+    ['code', 'code', 'code', 'code']);
+  assert.deepEqual(kinds(['data/graph/contributors.json', 'search/site.json']), ['derived', 'derived']);
+  assert.deepEqual(kinds(['content/projects/unregistered.md', 'content/about.md', 'data/people.json']),
+    ['other-page', 'other-page', 'other-page']);
+  assert.deepEqual(kinds(['content/projects/paper.md']), ['other-project']);
+  const r = C.proposalRight(R_ROLE.push, 'ada', [{ filename: 'content/projects/vehicle.md', previous_filename: 'content/projects/acoustics.md' }],
+    RIGHTS, PROJECTS);
+  assert.equal(r.canPublish, false, 'a rename counts on its old name too');
+  assert.equal(r.outside[0].projectId, 'acoustics');
+});
+
+test('proposalRight: why order read -> no-files -> no-data -> outside -> contributor', () => {
+  const files = ['content/projects/vehicle.md'];
+  assert.deepEqual(C.proposalRight(R_ROLE.read, 'ada', files, RIGHTS, PROJECTS).why, 'read');
+  assert.equal(C.proposalRight(R_ROLE.read, 'ada', files, RIGHTS, PROJECTS).canPublish, false);
+  assert.equal(C.proposalRight(null, null, files, RIGHTS, PROJECTS).why, 'read', 'signed out');
+  assert.equal(C.proposalRight(R_ROLE.read, 'ada', [], RIGHTS, PROJECTS).why, 'read');
+  for (const empty of [[], null, 'x', [7, {}, { name: 'x' }]]) {
+    const r = C.proposalRight(R_ROLE.push, 'ada', empty, RIGHTS, PROJECTS);
+    assert.deepEqual([r.canPublish, r.why, r.outside], [false, 'no-files', []]);
+  }
+  assert.equal(C.proposalRight(R_ROLE.push, 'ada', files, null, PROJECTS).why, 'no-data');
+  // ANY old-shape bucket makes the whole doc unusable, even for a story page whose own bucket is new.
+  const halfOld = { projects: Object.assign({}, RIGHTS.projects, { legacy: { contributors: [] } }) };
+  assert.equal(C.proposalRight(R_ROLE.push, 'ada', files, halfOld, PROJECTS).why, 'no-data');
+  const row = C.proposalRight(R_ROLE.push, 'ada', ['data/projects.json', 'content/projects/learning-to-swim.md'], OLD_RIGHTS, PROJECTS);
+  assert.deepEqual(row, { canPublish: false, why: 'no-data', projects: [],
+    outside: [{ file: 'data/projects.json', kind: 'project-facts' },
+      { file: 'content/projects/learning-to-swim.md', kind: 'other-page' }] },
+  'old-shape doc + data/projects.json + an unregistered story page');
+  const noData = C.proposalRight(R_ROLE.push, 'ada', files, OLD_RIGHTS, PROJECTS);
+  assert.deepEqual(noData.outside, [{ file: 'content/projects/vehicle.md', kind: 'other-project', projectId: 'vehicle', why: 'no-data' }]);
+  assert.equal(C.proposalRight(R_ROLE.push, 'ada', ['data/projects.json'], RIGHTS, PROJECTS).why, 'outside');
+  assert.equal(C.proposalRight(R_ROLE.push, 'ada', files, RIGHTS, PROJECTS).why, 'contributor');
+  assert.doesNotThrow(() => C.proposalRight('x', 5, files, 'x', 'x'));
+  assert.equal(C.proposalRight(R_ROLE.push, 'ada', files, RIGHTS, null).why, 'outside', 'no projects list: no story page matches');
+});
+
+test('reviewActionsFor: two-arg unchanged; an Editor with canPublish gets Merge where Maintainers do', () => {
+  const open = { state: 'open', merged: false, merged_at: null };
+  const merged = { state: 'closed', merged: true, merged_at: '2026-09-20T10:00:00Z' };
+  const closed = { state: 'closed', merged: false, merged_at: null };
+  const all = ['approve', 'request-changes', 'merge', 'update', 'close'];
+  const expect2 = {
+    admin: [all, ['undo'], []], maintain: [all, ['undo'], []],
+    push: [['approve', 'request-changes', 'update', 'close'], ['undo'], []], read: [[], [], []], out: [[], [], []],
+  };
+  for (const [key, want] of Object.entries(expect2)) {
+    assert.deepEqual([open, merged, closed].map((p) => C.reviewActionsFor(R_ROLE[key], p)), want, key);
+    assert.deepEqual([open, merged, closed].map((p) => C.reviewActionsFor(R_ROLE[key], p, undefined)), want, key);
+  }
+  const yes = { canPublish: true };
+  assert.deepEqual(C.reviewActionsFor(R_ROLE.push, open, yes), all);
+  assert.equal(C.reviewActionsFor(R_ROLE.push, open, yes).indexOf('merge'), C.reviewActionsFor(R_ROLE.maintain, open).indexOf('merge'));
+  for (const no of [{ canPublish: false }, { canPublish: 'true' }, {}, null]) {
+    assert.deepEqual(C.reviewActionsFor(R_ROLE.push, open, no), ['approve', 'request-changes', 'update', 'close']);
+  }
+  assert.deepEqual(C.reviewActionsFor(R_ROLE.read, open, yes), []);
+  assert.deepEqual(C.reviewActionsFor(R_ROLE.push, merged, yes), ['undo']);
+  assert.deepEqual(C.reviewActionsFor(R_ROLE.push, closed, yes), []);
+  assert.deepEqual(C.reviewActionsFor(R_ROLE.admin, open, { canPublish: false }), all, 'a Maintainer never loses Merge');
+});
+
+test('rightsText: one sentence for every why', () => {
+  const t = (role, login, id, rights = RIGHTS) => C.rightsText(C.projectRight(R_ROLE[role], login, id, rights));
+  assert.equal(t('admin', 'x', 'vehicle'), 'You can edit every page as an Admin.');
+  assert.equal(t('maintain', 'x', 'vehicle'), 'You can edit every page as a Maintainer.');
+  assert.equal(t('push', 'ada', 'vehicle'), 'You can edit this project: you have commits in 2 of its 3 lab repos (firmware, hardware).');
+  assert.equal(t('push', 'bob', 'vehicle'), 'You can edit this project: you have commits in 1 of its 3 lab repos (sim).');
+  assert.equal(t('push', 'ada', 'solo'), 'You can edit this project: you have commits in its one lab repo (solo).');
+  assert.equal(t('push', 'carol', 'vehicle'),
+    'You have no commits in this project\'s lab repos yet, so a Maintainer publishes your changes. You can still propose one.');
+  assert.equal(t('push', 'ada', 'paper'),
+    'This project\'s code lives outside the lab\'s GitHub, so a Maintainer publishes changes to it.');
+  assert.equal(t('read', 'ada', 'vehicle'),
+    'You have commits in this project\'s lab repos. Once a Maintainer adds you as a collaborator on this site, you can publish changes here.');
+  assert.equal(t('read', 'carol', 'vehicle'), 'Read-only: ask a Maintainer for write access.');
+  const nodata = 'The site has no contributor data for this project yet, so a Maintainer publishes changes to it.';
+  assert.equal(t('push', 'ada', 'nope'), nodata);
+  assert.equal(t('push', 'ada', 'vehicle', null), nodata);
+  assert.equal(C.rightsText(null), '');
+  assert.equal(C.rightsText({ why: 'weird' }), '');
+});
+
+test('whoCanPublishText: the Review tab line for every kind', () => {
+  const w = (role, files, rights = RIGHTS) => C.whoCanPublishText(C.proposalRight(R_ROLE[role], 'ada', files, rights, PROJECTS), PROJECTS);
+  assert.equal(w('push', ['content/projects/vehicle.md']), 'Contributors of HippoCampus vehicle and Maintainers can publish this.');
+  assert.equal(w('push', ['content/projects/vehicle.md', 'content/projects/solo.md']),
+    'Contributors of HippoCampus vehicle and solo and Maintainers can publish this.', 'a name falls back to the id');
+  assert.equal(w('admin', ['content/projects/vehicle.md', 'content/projects/acoustics.md', 'content/projects/solo.md']),
+    'Contributors of HippoCampus vehicle, Acoustics and solo and Maintainers can publish this.');
+  const because = (s) => `A Maintainer publishes this because it also changes ${s}.`;
+  assert.equal(w('push', ['content/projects/vehicle.md', 'data/cloudinary-manifest.json']), because('the shared picture list'));
+  assert.equal(w('push', ['data/projects.json']), because('the project facts list'));
+  assert.equal(w('push', ['content/projects/acoustics.md']), because('another project\'s page (Acoustics)'));
+  assert.equal(w('push', ['content/about.md']), because('a page that is not a project page'));
+  assert.equal(w('push', ['js/app.js']), because('the site\'s code'));
+  assert.equal(w('push', ['search/site.json']), because('derived files'));
+  assert.equal(w('push', []), 'A Maintainer publishes this.');
+  assert.equal(w('push', ['content/projects/vehicle.md'], null), 'A Maintainer publishes this.');
+  assert.equal(w('admin', ['content/about.md']), 'A Maintainer publishes this.');
+  assert.equal(C.whoCanPublishText(null, null), 'A Maintainer publishes this.');
+});
+
+test('audit constants: the three fixed GETs, the check name, the unjudged title, the workflow page', () => {
+  const R = '/repos/desert-mango/hippocampus-docs';
+  assert.equal(C.AUDIT_RUNS_PATH, `${R}/actions/workflows/rights.yml/runs?branch=main&per_page=10`);
+  assert.equal(C.AUDIT_FAILURES_PATH, `${R}/actions/workflows/rights.yml/runs?branch=main&status=failure&per_page=5`);
+  assert.equal(C.MAIN_COMMITS_PATH, `${R}/commits?sha=main&per_page=5`);
+  for (const p of [C.AUDIT_RUNS_PATH, C.AUDIT_FAILURES_PATH, C.MAIN_COMMITS_PATH]) assert.equal(C.assertRepoPath(p), p);
+  assert.equal(C.AUDIT_CHECK_NAME, 'rights-audit');
+  assert.equal(C.UNJUDGED_TITLE, 'rights-audit: unjudged');
+  assert.equal(C.AUDIT_WORKFLOW_URL, 'https://github.com/desert-mango/hippocampus-docs/actions/workflows/rights.yml');
+});
+
+const NOW = Date.parse('2026-10-19T12:00:00Z');
+const ago = (ms) => new Date(NOW - ms).toISOString();
+const MIN = 60 * 1000;
+const DAY = 24 * 60 * MIN;
+const AUDIT_RUN_URL = (id) => `https://github.com/desert-mango/hippocampus-docs/actions/runs/${id}`;
+const sha = (c) => c.repeat(40);
+const commitRow = (s, { bot = false, message = 'docs: a change', at = ago(DAY) } = {}) => ({
+  sha: s, committer: bot ? { login: 'github-actions[bot]' } : { login: 'kyle-nelson-berkeley' },
+  commit: { message, committer: { date: at }, author: { date: at } },
+});
+const DERIVE_MSG = 'derive: regenerate derived data after 0b09a6c';
+
+test('auditLines: a breach within 14 days shows (even under 10 newer green runs), older ones do not', () => {
+  const fail = { id: 9, created_at: ago(3 * DAY), html_url: AUDIT_RUN_URL(9), conclusion: 'failure' };
+  const green = Array.from({ length: 10 }, (_, i) => ({ id: 100 + i, head_sha: sha('a'), conclusion: 'success', created_at: ago(DAY) }));
+  const lines = C.auditLines({ runs: green, failures: [fail], commits: [commitRow(sha('a'))], annotations: null, now: NOW });
+  assert.deepEqual(lines, [{ kind: 'breach', text: 'Published outside the rules: 2026-10-16 — see the audit', url: AUDIT_RUN_URL(9) }]);
+  const old = { id: 8, created_at: ago(15 * DAY), html_url: AUDIT_RUN_URL(8) };
+  assert.deepEqual(C.auditLines({ runs: [], failures: [old], commits: [], annotations: null, now: NOW }), []);
+  const foreign = { id: 7, created_at: ago(DAY), html_url: 'https://evil.example/run/7' };
+  assert.deepEqual(C.auditLines({ runs: [], failures: [foreign], commits: [], annotations: null, now: NOW }),
+    [{ kind: 'breach', text: 'Published outside the rules: 2026-10-18 — see the audit', url: null }]);
+  assert.equal(C.auditLines({ failures: { workflow_runs: [fail] }, now: NOW }).length, 1, 'the API envelope is accepted too');
+});
+
+test('auditLines: missing audit on the newest judged commit (derive commits skipped only when bot AND prefix)', () => {
+  const MISSING = { kind: 'missing', text: 'The rights audit did not run on main\'s latest push — tell Desert Mango',
+    url: 'https://github.com/desert-mango/hippocampus-docs/actions/workflows/rights.yml' };
+  const human = commitRow(sha('b'), { at: ago(30 * MIN) });
+  assert.deepEqual(C.auditLines({ runs: [], failures: [], commits: [human], annotations: null, now: NOW }), [MISSING]);
+  assert.deepEqual(C.auditLines({ runs: [{ head_sha: sha('b') }], failures: [], commits: [human], now: NOW }), [], 'a run exists');
+  const young = commitRow(sha('b'), { at: ago(10 * MIN) });
+  assert.deepEqual(C.auditLines({ runs: [], failures: [], commits: [young], now: NOW }), [], 'younger than 15 minutes');
+  const bot = commitRow(sha('c'), { bot: true, message: DERIVE_MSG, at: ago(20 * MIN) });
+  assert.deepEqual(C.auditLines({ runs: [{ head_sha: sha('b') }], failures: [], commits: [bot, human], now: NOW }), [],
+    'the bot derive commit is skipped; the human commit under it was audited');
+  assert.deepEqual(C.auditLines({ runs: [{ head_sha: sha('b') }], failures: [], commits: [bot, commitRow(sha('d'), { at: ago(2 * DAY) })], now: NOW }),
+    [MISSING]);
+  const fake = commitRow(sha('e'), { message: DERIVE_MSG, at: ago(20 * MIN) });
+  assert.deepEqual(C.auditLines({ runs: [{ head_sha: sha('b') }], failures: [], commits: [fake, human], now: NOW }), [MISSING],
+    'a human commit with the derive prefix IS judged');
+  const botOther = commitRow(sha('f'), { bot: true, message: 'chore: other', at: ago(20 * MIN) });
+  assert.deepEqual(C.auditLines({ runs: [{ head_sha: sha('b') }], failures: [], commits: [botOther, human], now: NOW }), [MISSING],
+    'a bot commit without the prefix IS judged');
+  assert.deepEqual(C.auditLines({ runs: null, failures: [], commits: [human], now: NOW }), [], 'no runs list: cannot judge');
+  assert.deepEqual(C.auditLines({ runs: [], failures: [], commits: [bot], now: NOW }), [], 'only derive commits');
+});
+
+test('auditLines: unjudged annotations, and the line order', () => {
+  const notes = [
+    { title: 'rights-audit: unjudged', message: 'abc1234 GitHub answered 502' },
+    { title: 'something else', message: 'x' },
+    { title: 'rights-audit: unjudgedX', message: '' },
+  ];
+  const lines = C.auditLines({ runs: [], failures: [{ created_at: ago(DAY), html_url: AUDIT_RUN_URL(1) }],
+    commits: [commitRow(sha('b'), { at: ago(DAY) })], annotations: notes, now: NOW });
+  assert.deepEqual(lines.map((l) => l.kind), ['breach', 'missing', 'unjudged', 'unjudged']);
+  assert.deepEqual(lines[2], { kind: 'unjudged',
+    text: 'The audit could not judge a recent publish (GitHub was unreachable): abc1234 GitHub answered 502',
+    url: 'https://github.com/desert-mango/hippocampus-docs/actions/workflows/rights.yml' });
+  assert.equal(lines[3].text, 'The audit could not judge a recent publish (GitHub was unreachable).');
+});
+
+test('auditLines: malformed input -> []', () => {
+  for (const bad of [null, undefined, 'x', 5, [], {}, { now: 'never' },
+    { runs: 'x', failures: 'x', commits: 'x', annotations: 'x', now: NOW },
+    { runs: [null, 5], failures: [null, 'x', { created_at: 'nope' }], commits: [null, 'x', { sha: 5 }], annotations: [null, 7], now: NOW }]) {
+    assert.deepEqual(C.auditLines(bad), [], JSON.stringify(bad));
+  }
+});
+
+test('proposalRight for Read-only: outside names only what no contributor may publish', () => {
+  const r = C.proposalRight(R_ROLE.read, 'ada', ['content/projects/acoustics.md', 'js/app.js'], RIGHTS, PROJECTS);
+  assert.deepEqual(r, { canPublish: false, why: 'read', projects: ['acoustics'], outside: [{ file: 'js/app.js', kind: 'code' }] });
+  assert.equal(C.whoCanPublishText(C.proposalRight(R_ROLE.read, 'x', ['content/projects/acoustics.md'], RIGHTS, PROJECTS), PROJECTS),
+    'Contributors of Acoustics and Maintainers can publish this.');
+});

@@ -890,16 +890,266 @@
   /* Which buttons a role gets (D8). Read-only: none. Write ("Editor"):
      review, update and close, but the Merge button is hidden. Maintain and
      Admin: all. A merged PR offers only Undo on GitHub (Revert needs write,
-     [S89]); a closed one nothing. */
-  function reviewActionsFor(role, pull) {
+     [S89]); a closed one nothing. `right` (optional, a proposalRight
+     result): an Editor whose right says canPublish gets Merge too, at the
+     same place Maintainers do. */
+  function reviewActionsFor(role, pull, right) {
     const r = role || {};
     const p = pull || {};
     if (r.canPush !== true) return [];
     if (p.merged === true || typeof p.merged_at === 'string') return ['undo'];
     if (p.state !== 'open') return [];
     const out = ['approve', 'request-changes', 'update', 'close'];
-    if (r.key === 'maintain' || r.key === 'admin') out.splice(2, 0, 'merge');
+    const editorMay = r.key === 'push' && isObj(right) && right.canPublish === true;
+    if (r.key === 'maintain' || r.key === 'admin' || editorMay) out.splice(2, 0, 'merge');
     return out;
+  }
+
+  // ------------------------------------------------- per-project rights ---
+
+  /* The rule (per-project edit rights, D1). Admin and Maintainer publish
+     every page. An Editor (push) publishes a project's story page when
+     their GitHub login has at least one commit in at least one of that
+     project's own lab repos, as data/graph/contributors.json counts them
+     (bucket keys `repos` and `commits`). Everything else is proposed and a
+     Maintainer publishes it. Pure: the Editor and tools/rights_audit.mjs
+     both call these with the data they read; nothing here fetches. A value
+     of the wrong type is treated as missing, never thrown on. */
+  const lowLogin = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
+  const roleKey = (role) => (isObj(role) && typeof role.key === 'string' ? role.key : 'read');
+  const isSiteWide = (key) => key === 'admin' || key === 'maintain';
+  const isCommitCount = (n) => Number.isInteger(n) && n > 0;
+  const bucketsOf = (rights) => (isObj(rights) && isObj(rights.projects) ? rights.projects : null);
+  const isNewBucket = (b) => isObj(b.commits) && Array.isArray(b.repos);
+
+  /* -> {can, why, projectId, repos, commits, total}. `why`, in this order:
+     admin | maintain (can, whatever the data) -> no-data (no usable doc) ->
+     unknown-project (no bucket) -> no-data (old-shape bucket) -> no-lab-repos
+     -> contributor | contributor-read-only (has commits; push or not) ->
+     no-commits | read. `commits` counts only the bucket's `repos`. */
+  function projectRight(role, login, projectId, rights) {
+    const key = roleKey(role);
+    const id = typeof projectId === 'string' ? projectId : '';
+    const out = (can, why, repos, commits) => ({ can, why, projectId: id, repos: repos || [], commits: commits || {},
+      total: Object.values(commits || {}).reduce((a, n) => a + n, 0) });
+    const buckets = bucketsOf(rights);
+    const raw = buckets && id && Object.prototype.hasOwnProperty.call(buckets, id) ? buckets[id] : null;
+    const bucket = isObj(raw) && isNewBucket(raw) ? raw : null;
+    const repos = bucket ? [...new Set(bucket.repos.filter((r) => typeof r === 'string'))].sort() : [];
+    const commits = {};
+    const who = lowLogin(login);
+    if (bucket && who) {
+      for (const [name, perRepo] of Object.entries(bucket.commits)) {
+        if (lowLogin(name) !== who || !isObj(perRepo)) continue;
+        for (const repo of repos) {
+          if (isCommitCount(perRepo[repo])) commits[repo] = (commits[repo] || 0) + perRepo[repo];
+        }
+      }
+    }
+    if (isSiteWide(key)) return out(true, key, repos, commits);
+    if (!buckets) return out(false, 'no-data');
+    if (!isObj(raw)) return out(false, 'unknown-project');
+    if (!bucket) return out(false, 'no-data');
+    if (!repos.length) return out(false, 'no-lab-repos', repos, commits);
+    const push = key === 'push';
+    if (Object.keys(commits).length) return out(push, push ? 'contributor' : 'contributor-read-only', repos, commits);
+    return out(false, push ? 'no-commits' : 'read', repos, commits);
+  }
+
+  const PICTURE_LIST_FILE = 'data/cloudinary-manifest.json';
+  const PROJECT_FACTS_FILE = 'data/projects.json';
+  const projectListOf = (projects) => listOf(isObj(projects) ? projects.projects : projects)
+    .filter((p) => isObj(p) && typeof p.id === 'string' && p.id);
+  const projectName = (p) => (typeof p.name === 'string' && p.name.trim() ? p.name.trim() : p.id);
+
+  /* The file names of a proposal: path strings, or GET /pulls/{n}/files rows
+     (a rename counts on both its names). Unique, first-seen order. */
+  function proposalFiles(files) {
+    const names = [];
+    for (const f of listOf(files)) {
+      if (typeof f === 'string' && f) names.push(f);
+      else if (isFileRow(f)) names.push(...namesOf(f).filter(Boolean));
+    }
+    return [...new Set(names)];
+  }
+
+  /* -> {canPublish, why, projects, outside: [{file, kind, projectId?, why?}]}.
+     A story page is a file equal to a project's `file` in data/projects.json.
+     `why` when not publishable, in this order: read -> no-files -> no-data
+     (the doc, or ANY of its buckets, lacks `commits`/`repos`; `outside` is
+     still filled so the audit can name the files) -> outside. */
+  function proposalRight(role, login, files, rights, projects) {
+    const key = roleKey(role);
+    const names = proposalFiles(files);
+    const list = projectListOf(projects);
+    const touched = [];
+    const outside = [];
+    const viewerBound = key === 'push';
+    for (const file of names) {
+      let kind = null;
+      if (file === PICTURE_LIST_FILE) kind = 'picture-list';
+      else if (file === PROJECT_FACTS_FILE) kind = 'project-facts';
+      else if (isMachineryPath(file)) kind = 'code';
+      else if (isDerivedPath(file)) kind = 'derived';
+      else {
+        const project = list.find((p) => p.file === file);
+        if (!project) kind = 'other-page';
+        else {
+          if (touched.indexOf(project.id) < 0) touched.push(project.id);
+          const right = viewerBound ? projectRight(role, login, project.id, rights) : null;
+          if (right && right.can !== true) {
+            outside.push({ file, kind: 'other-project', projectId: project.id, why: right.why });
+          }
+        }
+      }
+      if (kind) outside.push({ file, kind });
+    }
+    if (isSiteWide(key)) return { canPublish: true, why: key, projects: touched, outside: [] };
+    /* Read-only and signed out: `outside` keeps only what no contributor may
+       publish (a story page would be outside because of the viewer, not the change). */
+    if (key !== 'push') return { canPublish: false, why: 'read', projects: touched, outside };
+    if (!names.length) return { canPublish: false, why: 'no-files', projects: touched, outside };
+    const buckets = bucketsOf(rights);
+    const usable = Boolean(buckets) && Object.values(buckets).every((b) => !isObj(b) || isNewBucket(b));
+    if (!usable) return { canPublish: false, why: 'no-data', projects: touched, outside };
+    if (outside.length) return { canPublish: false, why: 'outside', projects: touched, outside };
+    return { canPublish: true, why: 'contributor', projects: touched, outside };
+  }
+
+  const NO_DATA_RIGHT_TEXT = 'The site has no contributor data for this project yet, so a Maintainer publishes changes to it.';
+  const RIGHTS_TEXT = Object.freeze({
+    admin: 'You can edit every page as an Admin.',
+    maintain: 'You can edit every page as a Maintainer.',
+    'no-commits': 'You have no commits in this project\'s lab repos yet, so a Maintainer publishes your changes. '
+      + 'You can still propose one.',
+    'no-lab-repos': 'This project\'s code lives outside the lab\'s GitHub, so a Maintainer publishes changes to it.',
+    'contributor-read-only': 'You have commits in this project\'s lab repos. Once a Maintainer adds you as a '
+      + 'collaborator on this site, you can publish changes here.',
+    read: 'Read-only: ask a Maintainer for write access.',
+    'unknown-project': NO_DATA_RIGHT_TEXT,
+    'no-data': NO_DATA_RIGHT_TEXT,
+  });
+
+  /* The one sentence for a projectRight result ('' for anything else). */
+  function rightsText(right) {
+    if (!isObj(right) || typeof right.why !== 'string') return '';
+    if (right.why === 'contributor') {
+      const repos = listOf(right.repos).filter((r) => typeof r === 'string');
+      const commits = isObj(right.commits) ? right.commits : {};
+      const hit = repos.filter((r) => isCommitCount(commits[r]));
+      const where = repos.length === 1 ? 'its one lab repo' : `${hit.length} of its ${repos.length} lab repos`;
+      return `You can edit this project: you have commits in ${where} (${hit.join(', ')}).`;
+    }
+    return Object.prototype.hasOwnProperty.call(RIGHTS_TEXT, right.why) ? RIGHTS_TEXT[right.why] : '';
+  }
+
+  const andList = (words) => (words.length < 2 ? words.join('')
+    : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
+
+  const OUTSIDE_REASON = Object.freeze({
+    'picture-list': () => 'the shared picture list',
+    'project-facts': () => 'the project facts list',
+    'other-project': (name) => `another project's page (${name})`,
+    'other-page': () => 'a page that is not a project page',
+    code: () => 'the site\'s code',
+    derived: () => 'derived files',
+  });
+
+  /* The Review tab's "Who can publish" line for a proposalRight result;
+     project names come from data/projects.json (`name`, else the id). */
+  function whoCanPublishText(right, projects) {
+    const MAINTAINER = 'A Maintainer publishes this.';
+    if (!isObj(right) || right.why === 'no-files' || right.why === 'no-data') return MAINTAINER;
+    const list = projectListOf(projects);
+    const nameOf = (id) => {
+      const p = list.find((x) => x.id === id);
+      return p ? projectName(p) : String(id);
+    };
+    const first = listOf(right.outside).find(isObj);
+    if (first) {
+      const reason = Object.prototype.hasOwnProperty.call(OUTSIDE_REASON, first.kind)
+        ? OUTSIDE_REASON[first.kind](nameOf(first.projectId)) : null;
+      return reason ? `A Maintainer publishes this because it also changes ${reason}.` : MAINTAINER;
+    }
+    const ids = listOf(right.projects).filter((id) => typeof id === 'string' && id);
+    if (!ids.length) return MAINTAINER;
+    return `Contributors of ${andList(ids.map(nameOf))} and Maintainers can publish this.`;
+  }
+
+  /* The rights audit (.github/workflows/rights.yml, job AUDIT_CHECK_NAME) as
+     the Review tab sees it: three fixed GETs plus the newest judged commit's
+     check-run annotations. */
+  const AUDIT_WORKFLOW = 'rights.yml';
+  const AUDIT_RUNS_PATH = `${REPO_API_PATH}/actions/workflows/${AUDIT_WORKFLOW}/runs?branch=main&per_page=10`;
+  const AUDIT_FAILURES_PATH = `${REPO_API_PATH}/actions/workflows/${AUDIT_WORKFLOW}/runs?branch=main&status=failure&per_page=5`;
+  const MAIN_COMMITS_PATH = `${REPO_API_PATH}/commits?sha=main&per_page=5`;
+  const AUDIT_CHECK_NAME = 'rights-audit';
+  const UNJUDGED_TITLE = 'rights-audit: unjudged';
+  const AUDIT_WORKFLOW_URL = `${GITHUB_WEB}/actions/workflows/${AUDIT_WORKFLOW}`;
+  const BREACH_MS = 14 * 24 * 60 * 60 * 1000;
+  const MISSING_AFTER_MS = 15 * 60 * 1000;
+  const DERIVE_BOT = 'github-actions[bot]';
+  const DERIVE_PREFIX = 'derive: regenerate derived data after';
+  const MISSING_TEXT = 'The rights audit did not run on main\'s latest push — tell Desert Mango';
+  const UNJUDGED_TEXT = 'The audit could not judge a recent publish (GitHub was unreachable)';
+
+  const timeOf = (v) => {
+    const t = v instanceof Date ? v.getTime() : (typeof v === 'string' ? Date.parse(v) : v);
+    return typeof t === 'number' && Number.isFinite(t) ? t : null;
+  };
+  /* A workflow_runs list, or the API envelope around it; null when neither. */
+  const runsOf = (v) => {
+    if (Array.isArray(v)) return v.filter(isObj);
+    if (isObj(v) && Array.isArray(v.workflow_runs)) return v.workflow_runs.filter(isObj);
+    return null;
+  };
+  /* A derive commit: committed by the bot AND carrying derive.yml's message
+     prefix (both, never either). */
+  const isDeriveCommit = (c) => isObj(c.committer) && c.committer.login === DERIVE_BOT
+    && isObj(c.commit) && typeof c.commit.message === 'string' && c.commit.message.indexOf(DERIVE_PREFIX) === 0;
+  const commitTime = (c) => {
+    const k = isObj(c.commit) ? c.commit : {};
+    for (const who of [k.committer, k.author]) {
+      const t = isObj(who) ? timeOf(who.date) : null;
+      if (t !== null) return t;
+    }
+    return null;
+  };
+
+  /* input: {runs, failures, commits, annotations, now} -> [{kind, text, url}]
+     in the order breach, missing, unjudged. Anything malformed adds nothing.
+     breach: a failed run created within 14 days. missing: the newest
+     non-derive commit, older than 15 minutes, with no run on its sha.
+     unjudged: an annotation titled UNJUDGED_TITLE… (the raw annotation, with
+     its `title`). */
+  function auditLines(input) {
+    if (!isObj(input)) return [];
+    const now = timeOf(input.now);
+    const lines = [];
+    const failures = runsOf(input.failures);
+    if (now !== null && failures) {
+      for (const run of failures) {
+        const t = timeOf(run.created_at);
+        if (t === null || now - t > BREACH_MS) continue;
+        const day = new Date(t).toISOString().slice(0, 10);
+        lines.push({ kind: 'breach', text: `Published outside the rules: ${day} — see the audit`, url: ownWebUrl(run.html_url) });
+      }
+    }
+    const runs = runsOf(input.runs);
+    if (now !== null && runs && Array.isArray(input.commits)) {
+      const newest = input.commits.find((c) => isObj(c) && typeof c.sha === 'string' && c.sha && !isDeriveCommit(c));
+      const t = newest ? commitTime(newest) : null;
+      if (t !== null && now - t > MISSING_AFTER_MS && !runs.some((r) => r.head_sha === newest.sha)) {
+        lines.push({ kind: 'missing', text: MISSING_TEXT, url: ownWebUrl(AUDIT_WORKFLOW_URL) });
+      }
+    }
+    for (const a of listOf(input.annotations)) {
+      if (!isObj(a) || typeof a.title !== 'string' || a.title.indexOf(UNJUDGED_TITLE) !== 0) continue;
+      const msg = typeof a.message === 'string' ? a.message.trim() : '';
+      lines.push({ kind: 'unjudged', text: msg ? `${UNJUDGED_TEXT}: ${msg}` : `${UNJUDGED_TEXT}.`,
+        url: ownWebUrl(AUDIT_WORKFLOW_URL) });
+    }
+    return lines;
   }
 
   const isSha = (s) => typeof s === 'string' && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(s);
@@ -2754,6 +3004,8 @@
     PREVIEW_CONTENT_ONLY_TEXT, PREVIEW_UNLISTED_TEXT, previewScope,
     gateRunOf, checkStatus, annotationRows, loadAnnotations, annotationText, undoOnGitHubUrl,
     vercelCommentUrl, reviewActionsFor, reviewRequest, actionOutcome, runReviewAction,
+    projectRight, proposalRight, rightsText, whoCanPublishText, auditLines,
+    AUDIT_RUNS_PATH, AUDIT_FAILURES_PATH, MAIN_COMMITS_PATH, AUDIT_CHECK_NAME, UNJUDGED_TITLE, AUDIT_WORKFLOW_URL,
     previewPages, loadHeadRegistries,
     ID_RULE_TEXT, STRICT_JSON_TEXT, LEAVE_TEXT, DISCARD_TEXT, RAW_REGISTRIES, DRAFTS_KEY, SNIPPETS, SNIPPET_CATALOG,
     editKind, pageTree, pageList, pageIdForFile, routeForPage,
