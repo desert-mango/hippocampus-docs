@@ -434,7 +434,7 @@ class TestWorkflows(unittest.TestCase):
         self.assertIn("branches: [main]", d)
         self.assertIn("concurrency: derive-main", d)
         self.assertIn("contents: write", d)
-        self.assertIn("if: github.actor != 'github-actions[bot]'", d)
+        self.assertIn("github.actor != 'github-actions[bot]'", d)
         self.assertIn("fetch-depth: 2", d)
         self.assertIn("--contributors-if-changed", d)
         self.assertIn("41898282+github-actions[bot]@users.noreply.github.com", d)
@@ -464,9 +464,11 @@ class TestWorkflows(unittest.TestCase):
         self.assertIn("  push:\n    branches: [main]", on)
         self.assertIn("  schedule:\n    - cron: '17 4 * * *'", on)
         self.assertIn("  workflow_dispatch:", on)
-        guard = [l.strip() for l in d.splitlines() if l.strip().startswith("if: github.actor")]
-        self.assertEqual(guard, ["if: github.actor != 'github-actions[bot]' "
-                                 "|| github.event_name != 'push'"])
+        job = d[d.index("  derive:\n"):d.index("    runs-on:")]
+        self.assertIn("(github.actor != 'github-actions[bot]' || github.event_name != 'push')", job)
+        # a manual dispatch may only start from main: the job pushes to main
+        self.assertIn("&& (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')", job)
+        self.assertIn("ref: ${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}", d)
         run = [l.strip() for l in d.splitlines() if "python3 tools/derive.py" in l]
         self.assertEqual(len(run), 2, run)
         sched = [l for l in run if "--contributors-if-changed" not in l]

@@ -48,7 +48,13 @@ jobs:
     # user is a human and the guard already lets the schedule through. The
     # event-name clause makes that hold even if a bot ever edits this file:
     # only a bot PUSH is skipped; a schedule or a manual dispatch always runs.
-    if: github.actor != 'github-actions[bot]' || github.event_name != 'push'
+    # A manual dispatch may only be started FROM main: this job pushes its
+    # output to main, so a dispatch from another branch would let that branch's
+    # generated files reach main without a review (codex finding, 2026-10-19).
+    # The checkout below pins the ref to main for every non-push event too.
+    if: >-
+      (github.actor != 'github-actions[bot]' || github.event_name != 'push')
+      && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -57,6 +63,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 — resolved via gh api repos/actions/checkout/git/ref/tags/v7 on 2026-09-03
         with:
           fetch-depth: 2
+          # push: the pushed commit (the default); schedule / dispatch: main itself
+          ref: ${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}
 
       - name: Regenerate, check, commit and push the derived data
         env:
