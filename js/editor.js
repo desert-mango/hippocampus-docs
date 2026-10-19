@@ -789,7 +789,9 @@
     if (epoch !== routeEpoch) return;
     const rows = C.proposalRows(open, merged, (n) => files.get(n) || null, state.regs, login);
     // the gate's status is read for the first LIST_CHECKS open rows only (memoized per head sha); the rest say "Open"
-    const list = h('ul', { class: 'hc-plist' }, ...rows.map((row, i) => proposalRow(row, login, i < LIST_CHECKS)));
+    const byNumber = new Map(open.map((p) => [p.number, p]));
+    const list = h('ul', { class: 'hc-plist' }, ...rows.map((row, i) => proposalRow(row, login, i < LIST_CHECKS,
+      row.state === 'open' && byNumber.has(row.number) ? accessKindOf(byNumber.get(row.number), files.get(row.number)) : null)));
     paint(epoch, [
       rows.length ? list : h('p', { class: 'hc-plist-empty', text: 'No proposals yet. Turn Editor on and change a page: Send for review starts one.' }),
       h('p', { class: 'hc-plist-foot' },
@@ -805,7 +807,24 @@
   }
 
   const LIST_CHECKS = 10;
-  function proposalRow(row, login, withCheck) {
+  /* Edit access (2026-10-19): is open proposal p (files: its rows) an access proposal? Only when its files are
+     exactly one modified data/projects.json; then its two texts (at the merge base with main, else the PR's
+     base sha, and at the head) go to HCCore.classifyAccessProposal. Never from the title. -> null | {kind, changes} */
+  const ACCESS_INDEX = 'data/projects.json';
+  async function accessKindOf(p, files) {
+    if (!Array.isArray(files) || files.length !== 1 || !isPlain(files[0]) || files[0].filename !== ACCESS_INDEX
+      || files[0].status !== 'modified') return null;
+    const head = headShaOf(p);
+    if (!head) return null;
+    let base = null;
+    try { base = await mergeBaseOf(await mainSha(), head); } catch (e) { if (quiet(e)) throw e; base = null; }
+    if (!base && isPlain(p.base) && FULL_SHA.test(String(p.base.sha))) base = p.base.sha;
+    if (!base) return null;
+    const [before, after] = await Promise.all([textAt(base, ACCESS_INDEX, false), textAt(head, ACCESS_INDEX, false)]);
+    return C.classifyAccessProposal(files, before, after, loginOf(p));
+  }
+
+  function proposalRow(row, login, withCheck, access) {
     const mine = Boolean(login) && row.who.toLowerCase() === String(login).toLowerCase();
     const age = row.state === 'open' ? C.ageText(row.when, Date.now()) : '';
     const when = row.state === 'open' ? (age ? `opened ${age}` : '') : `merged ${shortDay(row.when)}`;
@@ -825,6 +844,22 @@
         h('span', { class: 'hc-sep', 'aria-hidden': 'true', text: '·' }), h('span', { class: 'hc-prow-where', text: where }))),
     h('span', { class: 'hc-prow-side' }, status, h('span', { class: 'hc-prow-when', text: when })));
     open.addEventListener('click', () => openFromList(row));
+    if (access) {
+      // an access proposal: its label and one line per change, under the title (from the diff, never the title)
+      const slot = h('span', { class: 'hc-prow-access' });
+      slot.hidden = true;
+      const main = open.querySelector ? open.querySelector('.hc-prow-main') : null;
+      (main || open).appendChild(slot);
+      access.then((c) => {
+        if (!c) return;
+        const kind = C.accessKindLabel(c.kind);
+        const lines = c.changes.map((x) => C.accessChangeLine(x));
+        slot.replaceChildren(h('span', { class: 'hc-pill hc-access-kind', text: kind }),
+          ...lines.map((t) => h('span', { class: 'hc-access-change', text: t })));
+        slot.hidden = false;
+        open.setAttribute('aria-label', `${open.getAttribute('aria-label')}. ${kind}: ${lines.join('; ')}`);
+      }).catch(() => {});
+    }
     return h('li', { class: 'hc-prow', 'data-pr': String(row.number), 'data-state': row.state, 'data-slot': String(row.slot) }, open);
   }
 
