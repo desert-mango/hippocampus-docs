@@ -134,7 +134,8 @@ CONTRIB_MAX_ROWS = 12
 # GitHub logins (1-39 chars, alnum or hyphen, not starting with a hyphen; no
 # '[bot]' suffix — bots are never contributors)
 CONTRIB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
-CONTRIB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+# One copy, shared with tools/build_edit_access.py (section 10b uses it too).
+CONTRIB_LOGIN_RE = build_edit_access.COMMIT_LOGIN_RE
 CONTRIB_BUCKET_KEYS = frozenset({"contributors", "repos", "commits"})
 
 # ---- 1b. reader inputs -----------------------------------------------------
@@ -1720,7 +1721,9 @@ def _access_rows(where, pid, key, rows, want, out):
         if missing:
             out.append(f"{at} is missing key(s) {missing}")
         login = row.get("login")
-        if not (isinstance(login, str) and GITHUB_LOGIN_RE.match(login)):
+        # section 10's pattern (CONTRIB_LOGIN_RE), never a stricter one: a login
+        # that may hold commits must be a login this file may name
+        if not (isinstance(login, str) and CONTRIB_LOGIN_RE.match(login)):
             out.append(f"{at} login {login!r} is not a GitHub login (bots never edit)")
             continue
         if login.lower() in seen:

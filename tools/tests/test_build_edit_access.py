@@ -87,6 +87,16 @@ class RuleTest(unittest.TestCase):
             "dependabot[bot]": {"a": 9}, "HippoCampusMUM": {"a": 4}, "ada": {"a": 1}})))
         self.assertEqual([e["login"] for e in got["p"]["editors"]], ["ada"])
 
+    def test_a_commit_key_that_is_no_login_never_counts(self):
+        # section 10 of the gate reports such a key; here it simply gives nothing (fail closed)
+        got = self.access(index(("p", [], [])), contributors(p=bucket(["a"], {
+            "x@y": {"a": 1}, "-x": {"a": 1}, "a--b": {"a": 1}})))
+        self.assertEqual([e["login"] for e in got["p"]["editors"]], ["a--b"])
+
+    def test_one_login_pattern_with_the_gate(self):
+        import check
+        self.assertIs(check.CONTRIB_LOGIN_RE, bea.COMMIT_LOGIN_RE)
+
     def test_commits_count_only_in_the_projects_own_repos(self):
         # a commit in another project's repo gives nothing here
         got = self.access(index(("p", [], []), ("q", [], [])),
@@ -261,7 +271,7 @@ class WriterTest(unittest.TestCase):
     def test_stdlib_only(self):
         src = (ROOT / "tools" / "build_edit_access.py").read_text(encoding="utf-8")
         mods = {line.split()[1].split(".")[0] for line in src.splitlines() if line.startswith(("import ", "from "))}
-        self.assertLessEqual(mods, {"argparse", "json", "os", "sys", "tempfile", "pathlib"})
+        self.assertLessEqual(mods, {"argparse", "json", "os", "re", "sys", "tempfile", "pathlib"})
 
 
 if __name__ == "__main__":

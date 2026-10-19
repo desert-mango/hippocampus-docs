@@ -56,6 +56,7 @@ contributor build) gets its add list only, and a printed note.
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -65,6 +66,14 @@ INDEX = "data/projects.json"
 CONTRIBUTORS = "data/graph/contributors.json"
 LINKS = "data/github-links.json"
 OUT = "data/graph/edit-access.json"
+# A login that may hold commits: 1-39 letters, digits or hyphens, not starting
+# with a hyphen. Looser than today's sign-up rule on purpose: older GitHub
+# accounts such as "a--b" or "a-" exist and can hold commits in a lab repo.
+# tools/check.py uses this very pattern for contributors.json's commit logins
+# (section 10) and for edit-access.json's logins (section 10b), so the builder
+# never writes a login the gate refuses. A commit key that does not match
+# never counts. The hand-kept add/remove lists use the gate's stricter rule.
+COMMIT_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 NOTE = ("Derived by tools/build_edit_access.py from data/projects.json (add, remove) and "
         "data/graph/contributors.json (commits): a person in a project's remove list cannot edit it; "
         "else one commit in its repos, or a place in its add list, lets them edit it.")
@@ -140,7 +149,7 @@ def effective_access(index, contributors, links, notes=None):
         # who has commits here, by lowercase login -> (GitHub's spelling, repos with a commit)
         committed = {}
         for login in sorted(commits):
-            if login.endswith("[bot]") or _key(login) in skip:
+            if login.endswith("[bot]") or not COMMIT_LOGIN_RE.match(login) or _key(login) in skip:
                 continue
             k = sum(1 for repo, n in commits[login].items() if repo in repos and _count(n))
             if k and _key(login) not in committed:

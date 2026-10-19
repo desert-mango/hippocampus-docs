@@ -882,8 +882,22 @@ class TestEditAccess(unittest.TestCase):
         del self.core()["removed"][0]["had_commits"]
         self.assertRed("missing key(s) ['had_commits']")
 
+    def test_legacy_logins_section_10_accepts_are_accepted_here_too(self):
+        # one login pattern for commit logins (code review, 2026-10-19): an old GitHub login such as
+        # "a--b" or "a-" can hold commits in a lab repo; if section 10 accepts it and 10b refused it, the
+        # daily derive would write files the gate refuses, and derive.yml would never push again
+        for legacy in ("a--b", "zz-"):
+            contrib = contributors_doc()
+            commits = contrib["projects"]["core"]["commits"]
+            commits[legacy] = {"core-fw": 1}
+            contrib["projects"]["core"]["commits"] = dict(sorted(commits.items()))
+            self.assertEqual(check.check_contributors(contrib, projects_reg()), [], legacy)
+            doc = build_edit_access.effective_access(access_index(), contrib, {"exclude": []})
+            self.assertIn(legacy, [e["login"] for e in doc["projects"]["core"]["editors"]])
+            self.assertEqual(self.run_check(doc=doc, contributors=contrib, links={"exclude": []}), ([], []), legacy)
+
     def test_logins_are_well_formed(self):
-        for bad in ("-x", "a--b", "dependabot[bot]", "x@y", "a" * 40, 7):
+        for bad in ("-x", "dependabot[bot]", "x@y", "a" * 40, 7, "a b"):
             self.doc = access_doc()
             self.core()["editors"][0]["login"] = bad
             self.assertRed("is not a GitHub login")
