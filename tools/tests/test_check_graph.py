@@ -158,7 +158,12 @@ def contributors_doc():
                 {"login": "aaa", "name": "A Person", "contributions": 9,
                  "roster": True},
                 {"login": "bbb", "name": "B Person", "contributions": 3},
-            ]}}}
+            ],
+                "repos": ["core-fw", "core-hw"],
+                "commits": {"aaa": {"core-fw": 4, "core-hw": 5},
+                            "bbb": {"core-hw": 3},
+                            # beyond the display list: commits are uncapped
+                            "ccc-9": {"core-fw": 1}}}}}
 
 
 class World:
@@ -554,7 +559,8 @@ class TestContributors(GraphTestCase):
         self.assertRed(self.w.contribs(), "expected 'HippoCampusRobotics'")
 
     def test_unknown_project_key_is_red(self):
-        self.w.contributors["projects"]["ghost"] = {"contributors": []}
+        self.w.contributors["projects"]["ghost"] = {"contributors": [],
+                                                    "repos": [], "commits": {}}
         self.assertRed(self.w.contribs(), "'ghost' is not a project id")
 
     def test_missing_project_bucket_is_green(self):
@@ -570,7 +576,8 @@ class TestContributors(GraphTestCase):
 
     def test_extra_bucket_still_red_after_rule_change(self):
         del self.w.contributors["projects"]["core"]
-        self.w.contributors["projects"]["ghost"] = {"contributors": []}
+        self.w.contributors["projects"]["ghost"] = {"contributors": [],
+                                                    "repos": [], "commits": {}}
         msgs = self.w.contribs()
         self.assertEqual(msgs, [
             "data/graph/contributors.json: 'ghost' is not a project id of "
@@ -649,6 +656,101 @@ class TestContributors(GraphTestCase):
     def test_unknown_bucket_key_is_red(self):
         self.w.contributors["projects"]["core"]["emails"] = []
         self.assertRed(self.w.contribs(), "unknown key(s)")
+
+    # ---- D2: the per-repo commit counts the edit-rights rule reads ----
+    def core(self):
+        return self.w.contributors["projects"]["core"]
+
+    def test_empty_bucket_new_shape_is_green(self):
+        self.w.contributors["projects"]["core"] = {"contributors": [],
+                                                   "repos": [], "commits": {}}
+        self.assertEqual(self.w.contribs(), [])
+
+    def test_missing_repos_is_red(self):
+        del self.core()["repos"]
+        self.assertRed(self.w.contribs(), "'core' is missing key(s) ['repos']")
+
+    def test_missing_commits_is_red(self):
+        del self.core()["commits"]
+        self.assertRed(self.w.contribs(), "'core' is missing key(s) ['commits']")
+
+    def test_old_shape_bucket_is_red(self):
+        self.w.contributors["projects"]["core"] = {"contributors": []}
+        self.assertRed(self.w.contribs(), "missing key(s) ['commits', 'repos']")
+
+    def test_repos_not_a_list_is_red(self):
+        self.core()["repos"] = "core-fw"
+        self.assertRed(self.w.contribs(), "'repos' must be a list")
+
+    def test_unsorted_repos_is_red(self):
+        self.core()["repos"] = ["core-hw", "core-fw"]
+        self.assertRed(self.w.contribs(), "'repos' is not sorted")
+
+    def test_duplicate_repo_is_red(self):
+        self.core()["repos"] = ["core-fw", "core-fw", "core-hw"]
+        self.assertRed(self.w.contribs(), "'core-fw' appears more than once")
+
+    def test_bad_repo_name_is_red(self):
+        self.core()["repos"] = ["core fw", "core-hw"]
+        self.assertRed(self.w.contribs(), "not a repository name")
+        self.core()["repos"] = [7, "core-hw"]
+        self.assertRed(self.w.contribs(), "not a repository name")
+
+    def test_commits_not_an_object_is_red(self):
+        self.core()["commits"] = [["aaa", 9]]
+        self.assertRed(self.w.contribs(), "'commits' must be an object")
+
+    def test_bad_login_key_is_red(self):
+        self.core()["commits"]["-dash"] = {"core-fw": 1}
+        self.assertRed(self.w.contribs(), "'-dash' is not a GitHub login")
+        self.core()["commits"].pop("-dash")
+        self.core()["commits"]["a" * 40] = {"core-fw": 1}
+        self.assertRed(self.w.contribs(), "is not a GitHub login")
+
+    def test_bot_login_in_commits_is_red(self):
+        self.core()["commits"]["dependabot[bot]"] = {"core-fw": 1}
+        self.assertRed(self.w.contribs(), "'dependabot[bot]' is not a GitHub login")
+
+    def test_per_login_value_not_an_object_is_red(self):
+        self.core()["commits"]["ccc-9"] = 1
+        self.assertRed(self.w.contribs(), "'ccc-9' must map repo names to counts")
+
+    def test_empty_per_login_object_is_red(self):
+        self.core()["commits"]["ccc-9"] = {}
+        self.assertRed(self.w.contribs(), "'ccc-9' must map repo names to counts")
+
+    def test_repo_key_not_in_repos_is_red(self):
+        self.core()["commits"]["ccc-9"] = {"elsewhere": 1}
+        self.assertRed(self.w.contribs(), "'elsewhere' is not in 'core' repos")
+
+    def test_unsorted_inner_keys_is_red(self):
+        self.core()["commits"]["aaa"] = {"core-hw": 5, "core-fw": 4}
+        self.assertRed(self.w.contribs(), "repo keys of 'aaa' are not sorted")
+
+    def test_unsorted_logins_is_red(self):
+        c = self.core()["commits"]
+        self.core()["commits"] = {k: c[k] for k in reversed(list(c))}
+        self.assertRed(self.w.contribs(), "'commits' logins are not sorted")
+
+    def test_zero_negative_and_bool_counts_are_red(self):
+        for bad in (0, -2, True, 1.5, "3"):
+            self.w = World()
+            self.core()["commits"]["ccc-9"] = {"core-fw": bad}
+            self.assertRed(self.w.contribs(), "must be a positive integer")
+
+    def test_display_login_missing_from_commits_is_red(self):
+        del self.core()["commits"]["bbb"]
+        self.assertRed(self.w.contribs(), "row #1: login 'bbb' has no 'commits' entry")
+
+    def test_display_count_not_the_sum_is_red(self):
+        self.core()["commits"]["aaa"]["core-fw"] = 5
+        self.assertRed(self.w.contribs(),
+                       "row #0: contributions 9 != 10, the sum of 'aaa' commits")
+
+    def test_an_at_sign_in_a_commits_key_is_red(self):
+        self.core()["commits"]["x@y"] = {"core-fw": 1}
+        msgs = self.w.contribs()
+        self.assertRed(msgs, "is not a GitHub login")
 
 
 # --------------------------------------------------------------------------
