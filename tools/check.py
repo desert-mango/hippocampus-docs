@@ -1085,13 +1085,18 @@ def node_ids(wiki):
             if isinstance(n, dict) and isinstance(n.get("id"), str)}
 
 
-GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+# The `add`/`remove` lists take the SAME pattern as the commit logins (one
+# pattern everywhere, 2026-10-19): an old login such as "a--b" can hold commits
+# and so be an editor, and an admin must be able to remove it. The editor's
+# access drafts (js/cms-core.js) accept this pattern too.
+ACCESS_LIST_LOGIN_RE = build_edit_access.COMMIT_LOGIN_RE
 
 
 def check_project_access(projects):
     """Each project's `add` and `remove` lists (Kyle, 2026-10-19): an admin's
     per-person overrides of the commits rule (tools/build_edit_access.py).
-    Each member is a well-formed GitHub login, none twice in one list, and no
+    Each member is a well-formed GitHub login (ACCESS_LIST_LOGIN_RE, the same
+    pattern as the commit logins), none twice in one list, and no
     login in both lists of one project. GitHub logins are case-insensitive, so
     every comparison is lowercased. Either list may be empty. A leftover
     `owners` key (the old name of `add`) is named. -> list of error strings.
@@ -1113,7 +1118,7 @@ def check_project_access(projects):
                 if not isinstance(login, str):
                     continue
                 low = login.lower()
-                if not GITHUB_LOGIN_RE.match(login):
+                if not ACCESS_LIST_LOGIN_RE.match(login):
                     out.append(f"projects.json: {pid} `{key}` login '{login[:60]}' is not a GitHub login")
                     continue
                 if low in mine:

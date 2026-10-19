@@ -72,7 +72,8 @@ OUT = "data/graph/edit-access.json"
 # tools/check.py uses this very pattern for contributors.json's commit logins
 # (section 10) and for edit-access.json's logins (section 10b), so the builder
 # never writes a login the gate refuses. A commit key that does not match
-# never counts. The hand-kept add/remove lists use the gate's stricter rule.
+# never counts. tools/check.py holds the hand-kept add/remove lists to this
+# same pattern, so an admin can remove (or add) any login that can be an editor.
 COMMIT_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 NOTE = ("Derived by tools/build_edit_access.py from data/projects.json (add, remove) and "
         "data/graph/contributors.json (commits): a person in a project's remove list cannot edit it; "

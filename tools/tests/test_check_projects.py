@@ -72,11 +72,32 @@ class AccessListsTest(unittest.TestCase):
     def test_each_login_is_well_formed_and_none_twice_in_a_list(self):
         for key in ("add", "remove"):
             doc = copy.deepcopy(self.real)
-            doc["projects"][0][key] = ["kyle-nelson-berkeley", "Kyle-Nelson-Berkeley", "not a login", "-x", "a--b", "@x"]
+            doc["projects"][0][key] = ["kyle-nelson-berkeley", "Kyle-Nelson-Berkeley", "not a login", "-x", "@x",
+                                       "dependabot[bot]", "a" * 40]
             errs = check.check_project_access(doc)
-            self.assertEqual(len(errs), 5, errs)
+            self.assertEqual(len(errs), 6, errs)
             self.assertTrue(any("twice" in e for e in errs))
             self.assertTrue(all(doc["projects"][0]["id"] in e and f"`{key}`" in e for e in errs), errs)
+
+    def test_legacy_logins_round_trip_through_the_lists(self):
+        """One login pattern everywhere (2026-10-19): a legacy login such as "a--b" can hold commits and so be
+        an editor; an admin must be able to remove it (and add one like "zz-") without the gate refusing the
+        index the editor writes."""
+        import build_edit_access
+        self.assertIs(check.ACCESS_LIST_LOGIN_RE, build_edit_access.COMMIT_LOGIN_RE)
+        doc = copy.deepcopy(self.real)
+        entry = next(p for p in doc["projects"] if p["id"] == "scalar-field")
+        entry["remove"] = ["a--b"]
+        entry["add"] = entry["add"] + ["zz-"]
+        self.assertEqual(check.check_project_access(doc), [])
+        self.assertEqual(spec_errors(doc), [])
+        contrib = {"projects": {"scalar-field": {"contributors": [], "repos": ["r"],
+                                                 "commits": {"a--b": {"r": 4}, "ada": {"r": 1}}}}}
+        got = build_edit_access.effective_access(doc, contrib, {"exclude": []})["projects"]["scalar-field"]
+        self.assertEqual(got["removed"], [{"login": "a--b", "had_commits": True}])
+        logins = [e["login"] for e in got["editors"]]
+        self.assertNotIn("a--b", logins)
+        self.assertIn("zz-", logins)
 
     def test_a_login_in_both_lists_is_refused_case_insensitively(self):
         doc = {"projects": [{"id": "x", "add": ["Ada-L"], "remove": ["ada-l"]}]}
