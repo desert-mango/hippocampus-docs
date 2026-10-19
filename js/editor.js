@@ -531,6 +531,8 @@
     const want = r.name === 'review-pr' ? r.params.number : null;
     paint(epoch, [h('h2', { text: 'Open proposals' }), h('p', { class: 'cms-muted', text: 'Loading proposals…' })]);
     const login = state.session && state.session.login;
+    // members (push+): the rights audit's lines, read beside the proposals (never throws)
+    const audit = C.membersOnly(state.role) ? auditNodes() : null;
     // "Recently merged" pages the closed PRs until nothing unread can be newer
     const [pulls, merged] = await Promise.all([openPulls(), C.loadRecentMerges(api, 5)]);
     const open = C.orderOpenPulls(pulls, login);
@@ -542,8 +544,10 @@
     const cards = open.map((p, i) => prCard(p, files[i], login, p.number === want));
     const at = open.findIndex((p) => p.number === want);
     const lone = want !== null && at < 0 ? h('article', { class: 'hc-card is-open', 'data-pr': String(want) }) : null;
+    const auditSlot = audit ? h('section', { class: 'hc-audit', 'aria-label': 'Rights audit', hidden: true }) : null;
     if (!paint(epoch, [
       lone,
+      auditSlot,
       h('h2', { text: 'Open proposals' }),
       cards.length ? h('div', { class: 'hc-cards' }, ...cards.map((c) => c.card))
         : h('p', { class: 'cms-muted', text: 'No open proposals.' }),
@@ -556,6 +560,13 @@
           h('span', { class: 'cms-meta', text: `by ${loginOf(p)}, merged ${day(p.merged_at)}` }))))
         : h('p', { class: 'cms-muted', text: 'Nothing merged recently.' }),
     ])) return;
+    if (audit) {
+      audit.then((nodes) => {
+        if (epoch !== routeEpoch || !nodes.length) return;
+        auditSlot.replaceChildren(...nodes);
+        auditSlot.hidden = false;
+      });
+    }
     if (want !== null) await prDetail(want, epoch, at >= 0 ? cards[at].detail : lone, at < 0);
   }
 
@@ -612,8 +623,8 @@
   const ACTION_LABEL = { approve: 'Approve', 'request-changes': 'Request changes', merge: 'Merge',
     update: 'Update from main', close: 'Close' };
 
-  function actionsBlock(p, n, sha, epoch, status) {
-    const keys = C.reviewActionsFor(state.role, p);
+  function actionsBlock(p, n, sha, epoch, status, right) {
+    const keys = C.reviewActionsFor(state.role, p, right);
     if (!keys.length) {
       return h('p', { class: 'cms-muted', text: 'You can read this proposal. Reviewing it needs write access to this site\'s repository.' });
     }
@@ -631,11 +642,16 @@
     const ctx = (extra) => Object.assign({ number: n, sha, comment: box ? box.value : '', isAuthor,
       checkState: status.state }, extra);
     const ui = { epoch, buttons, result };
+    // an Editor merges by the per-project rule: the head and the files are read again first (A6)
+    const editor = Boolean(state.role) && state.role.key === 'push';
+    const merge = (extra) => (editor ? editorMerge(n, sha, ui, () => act('merge', ctx(extra), ui))
+      : act('merge', ctx(extra), ui));
     buttons.forEach((b, i) => b.addEventListener('click', () => {
       if (keys[i] === 'merge' && C.mergeNeedsConfirm(status.state)) {
-        askToMerge(confirm, () => act('merge', ctx({ confirmed: true }), ui), ui);
+        askToMerge(confirm, () => merge({ confirmed: true }), ui);
         return;
       }
+      if (keys[i] === 'merge') { merge(); return; }
       act(keys[i], ctx(), ui);
     }));
     return h('section', { class: 'cms-actions', 'aria-label': 'Review actions' },
@@ -706,6 +722,53 @@
     if (ui.epoch !== routeEpoch) { say(text, out.ok ? null : 'error'); return; }
     flash = { number: ctx.number, text, ok: out.ok };
     route();
+  }
+
+  /* A6: before an Editor's merge, the proposal (its head) and its files are
+     read again together and the rule judged on that list, from the served
+     rights. The merge is pinned to the head the card showed (reviewRequest):
+     a head that moved since, or a list the Editor may no longer publish,
+     sends nothing — the stale text, and the card is drawn again. Maintainers
+     and Admins merge as before (actionsBlock never comes here for them). */
+  async function editorMerge(n, sha, ui, go) {
+    if (acting || !state.client) return;
+    acting = true;
+    ui.buttons.forEach((b) => { b.disabled = true; });
+    const gen = sessionGen.current();
+    let refused = null;
+    let failed = null;
+    try {
+      const [res, files, data] = await Promise.all([apiResponse(`${C.REPO_API_PATH}/pulls/${n}`),
+        C.loadPullFiles(api, n), rightsData()]);
+      const p = res.ok ? res.data : null;
+      if (!p || p.state !== 'open' || headShaOf(p) !== sha) {
+        refused = `Not merged: it ${C.STALE_TEXT}.`;
+      } else {
+        const right = C.proposalRight(state.role, sessionLogin(), files, data.contrib, data.projects);
+        if (right.canPublish !== true) refused = `Not merged: ${C.whoCanPublishText(right, data.projects)}`;
+      }
+    } catch (e) {
+      if (quiet(e)) return;
+      failed = `Nothing was sent: ${(e && e.message) || e}.`;
+    } finally {
+      acting = false;
+    }
+    if (!sessionGen.isCurrent(gen)) return;
+    if (failed) {
+      ui.buttons.forEach((b) => { b.disabled = false; });
+      ui.result.textContent = failed;
+      ui.result.hidden = false;
+      ui.result.classList.toggle('is-error', true);
+      return;
+    }
+    if (refused) {
+      forgetProposals();
+      if (ui.epoch !== routeEpoch) { say(refused, 'error'); return; }
+      flash = { number: n, text: refused, ok: false };
+      route();
+      return;
+    }
+    go();
   }
 
   function mergedPanel(p, n) {
@@ -803,11 +866,14 @@
       return;
     }
     const sha = p.head && /^[0-9a-f]{40}$/.test(String(p.head.sha)) ? p.head.sha : null;
-    const [files, checks, comments] = await Promise.all([
+    const [files, checks, comments, rights] = await Promise.all([
       filesOrNull(n),
       sha ? apiResponse(`${C.REPO_API_PATH}/commits/${sha}/check-runs?check_name=check&per_page=100`) : null,
       apiResponse(`${C.REPO_API_PATH}/issues/${n}/comments?per_page=100`),
+      rightsData(),
     ]);
+    // the per-project rule, from the served rights and GitHub's own file list (never the PR head's registries)
+    const right = files ? C.proposalRight(state.role, sessionLogin(), files, rights.contrib, rights.projects) : null;
     let status = { state: 'unknown', text: `${C.CHECK_TEXT.unknown} (the head commit is unknown)`, runUrl: null };
     if (checks && checks.ok) status = C.checkStatus(checks.data);
     else if (checks) status = { state: 'unknown', runUrl: null,
@@ -825,10 +891,12 @@
     const vercel = comments && comments.ok ? C.vercelCommentUrl(comments.data) : null;
     put([
       title, note, prFacts(p, n, files), badgeNotes(files),
+      h('p', { class: 'hc-who-publishes' }, h('span', { class: 'hc-who-label', text: 'Who can publish: ' }),
+        publishLine(files || [], rights)),
       ...statusBlock(status, notes),
       vercel ? h('p', null, link(vercel, 'Vercel\'s preview comment'), ' (a deploy preview, when Vercel made one)') : null,
       showOnPage(n, sha, files, pages, C.previewScope(files)),
-      actionsBlock(p, n, sha, epoch, status),
+      actionsBlock(p, n, sha, epoch, status, right),
       h('h3', { class: 'hc-card-title', text: 'Files changed' }), filesBlock(files),
     ]);
     markPage();
@@ -1235,17 +1303,24 @@
     const result = h('p', { class: 'cms-action-result', role: 'status', hidden: true });
     go.addEventListener('click', () => sendProposal(d, { box, go, result, group, own, epoch }));
     const n = plan.changes.length;
+    const closing = h('p', { class: 'cms-muted hc-propose-who', text: d.base.number
+      ? 'This adds one commit to your proposal. Its reviewers see the change there.'
+      : `${NEW_PROPOSAL_TEXT} Someone with write access reviews it and merges it.` });
     slot.replaceChildren(h('section', { class: 'cms-propose cms-panel', 'aria-label': 'Propose' },
       h('h2', { text: d.base.number ? `Add to your proposal #${d.base.number}` : 'Propose these changes' }),
       h('label', null, 'What does this change do? (the proposal\'s title on GitHub)', box),
       h('p', { text: `What goes in (${n} file${n === 1 ? '' : 's'}):` }),
       h('ul', null, ...plan.pages.map((pg) => h('li', null, `${pg.label} — `, h('code', { text: pg.file })))),
       problems.length ? h('ul', { class: 'cms-problem', role: 'alert' }, ...problems.map((t) => h('li', { text: t }))) : null,
-      h('p', { class: 'cms-muted', text: d.base.number
-        ? 'This adds one commit to your proposal. Its reviewers see the change there.'
-        : 'This makes one commit on a new branch and opens a proposal on GitHub. Someone with write access reviews it and merges it.' }),
-      h('div', { class: 'cms-action-row' }, go), result));
+      closing, h('div', { class: 'cms-action-row' }, go), result));
+    if (d.base.number) return;
+    // who publishes it, by the per-project rule (the served rights; this proposal's files)
+    rightsData().then((data) => {
+      const right = C.proposalRight(state.role, sessionLogin(), plan.changes.map((c) => c.path), data.contrib, data.projects);
+      closing.textContent = `${NEW_PROPOSAL_TEXT} ${C.whoCanPublishText(right, data.projects)}`;
+    });
   }
+  const NEW_PROPOSAL_TEXT = 'This makes one commit on a new branch and opens a proposal on GitHub.';
 
   const stillOpen = (d, own) => !d.base.number || own.some((p) => p.number === d.base.number && p.branch === d.base.ref);
   const closedText = (d) => `Your proposal #${d.base.number} is no longer open: discard these changes and start `
@@ -3064,6 +3139,8 @@
     }
     out.push(h('p', { class: 'cms-meta' }, h('code', { text: page.file }), ' · ',
       link(C.pencilUrl(page.file), 'edit on github.com instead')));
+    const projectId = projectIdOf(page);
+    if (projectId) out.push(rightsLine(projectId));
     if (!canEdit()) {
       out.push(h('p', { class: 'cms-muted' }, 'View only: changing pages needs write access to this site\'s '
         + 'repository. You can still ', link(C.pencilUrl(page.file), 'propose a change on github.com'), '.'));
@@ -3184,6 +3261,120 @@
       const apply = () => document.body.classList.toggle('hc-phone', Boolean(mq.matches));
       apply();
       if (typeof mq.addEventListener === 'function') mq.addEventListener('change', apply);
+    }
+  }
+
+  // ------------------------------------------ per-project edit rights ---
+  /* D3 (per-project-edit-rights plan): the rule lives in js/cms-core.js
+     (projectRight, proposalRight, rightsText, whoCanPublishText); this file
+     draws it. The rights are read from the SERVED site's
+     data/graph/contributors.json and data/projects.json (dataFile: once per
+     page load), never from a proposal's head. */
+  const PROJECTS_FILE = 'data/projects.json';
+  const READ_ROLE = Object.freeze({ key: 'read', label: 'Read-only', canPush: false });
+
+  function rightsData() {
+    return Promise.all([dataFile(CONTRIBUTORS_FILE), dataFile(PROJECTS_FILE)])
+      .then(([contrib, projects]) => ({ contrib, projects }));
+  }
+  const sessionLogin = () => (state.session && typeof state.session.login === 'string' ? state.session.login : '');
+  const projectIdOf = (page) => {
+    const m = page ? /^project\/([a-z0-9][a-z0-9-]*)$/.exec(String(page.pageId)) : null;
+    return m ? m[1] : null;
+  };
+
+  /* The Review tab's "Who can publish", for anyone looking (not only the
+     viewer): the rule judged for a role with no rights of its own, so
+     `outside` holds only what no contributor may publish (cms-core's note on
+     proposalRight). A touched project that no contributor can publish
+     either — no lab repos, or no usable contributor data — is a Maintainer's
+     too. (Editor-local; cms-core.js may take it over.) */
+  function publishLine(files, data) {
+    const right = C.proposalRight(READ_ROLE, null, files, data.contrib, data.projects);
+    const nobody = right.outside.length === 0
+      && right.projects.some((id) => C.projectRight(READ_ROLE, null, id, data.contrib).why !== 'read');
+    return C.whoCanPublishText(nobody ? Object.assign({}, right, { why: 'no-data' }) : right, data.projects);
+  }
+
+  // the Changes tab's header on a project page: the same sentence as the aside's box
+  function rightsLine(projectId) {
+    const line = h('p', { class: 'hc-rights-line', role: 'status', hidden: true });
+    const gen = sessionGen.current();
+    rightsData().then((data) => {
+      if (!sessionGen.isCurrent(gen)) return;
+      const text = C.rightsText(C.projectRight(state.role, sessionLogin(), projectId, data.contrib));
+      line.textContent = text;
+      line.hidden = !text;
+    });
+    return line;
+  }
+
+  /* The rights audit on the Proposals home (A2, A9, A13a), members only: the
+     three fixed reads (HCCore.AUDIT_RUNS_PATH, AUDIT_FAILURES_PATH,
+     MAIN_COMMITS_PATH), and the raw annotations of the rights-audit check
+     run on main's newest commit that is not a derive commit. Any failed read
+     is ONE quiet line linking the workflow: never a silent all-clear. */
+  const DERIVE_BOT = 'github-actions[bot]';
+  const DERIVE_PREFIX = 'derive: regenerate derived data after';
+  const AUDIT_QUIET_TEXT = 'Could not check the rights audit right now — see ';
+  // the same test as cms-core's auditLines (bot committer AND the message prefix); editor-local
+  const isDeriveCommit = (c) => isPlain(c.committer) && c.committer.login === DERIVE_BOT
+    && isPlain(c.commit) && typeof c.commit.message === 'string' && c.commit.message.indexOf(DERIVE_PREFIX) === 0;
+
+  // the rights audit's run in GET /commits/{sha}/check-runs: by name, made by GitHub Actions, newest
+  function auditRunOf(payload) {
+    const runs = (isPlain(payload) && Array.isArray(payload.check_runs) ? payload.check_runs : [])
+      .filter((r) => isPlain(r) && r.name === C.AUDIT_CHECK_NAME && Number.isInteger(r.id) && r.id > 0
+        && isPlain(r.app) && r.app.slug === 'github-actions');
+    return runs.sort((a, b) => b.id - a.id)[0] || null;
+  }
+
+  /* Every annotation of check run `id` as GitHub sends it (with `title`,
+     which HCCore.annotationRows drops), paged as HCCore.loadAnnotations pages. */
+  async function rawAnnotations(id) {
+    const out = [];
+    for (let page = 1; page <= 10; page += 1) {
+      const rows = await api(`${C.REPO_API_PATH}/check-runs/${id}/annotations?per_page=100&page=${page}`);
+      const list = Array.isArray(rows) ? rows : [];
+      out.push(...list.filter(isPlain));
+      if (list.length < 100) break;
+    }
+    return out;
+  }
+
+  async function auditRead() {
+    const [runs, failures, commits] = await Promise.all([api(C.AUDIT_RUNS_PATH), api(C.AUDIT_FAILURES_PATH),
+      api(C.MAIN_COMMITS_PATH)]);
+    const newest = (Array.isArray(commits) ? commits : [])
+      .find((c) => isPlain(c) && typeof c.sha === 'string' && c.sha && !isDeriveCommit(c));
+    let annotations = null;
+    if (newest && FULL_SHA.test(newest.sha)) {
+      const run = auditRunOf(await api(`${C.REPO_API_PATH}/commits/${newest.sha}/check-runs`
+        + `?check_name=${encodeURIComponent(C.AUDIT_CHECK_NAME)}&per_page=100`));
+      if (run) annotations = await rawAnnotations(run.id);
+    }
+    return C.auditLines({ runs, failures, commits, annotations, now: Date.now() });
+  }
+
+  const AUDIT_KINDS = ['breach', 'missing', 'unjudged'];
+  const AUDIT_TAIL = 'see the audit';
+  function auditLineNode(line) {
+    const kind = AUDIT_KINDS.indexOf(line.kind) >= 0 ? line.kind : 'missing';
+    const text = String(line.text || '');
+    let parts = [text];
+    if (line.url && text.endsWith(AUDIT_TAIL)) parts = [text.slice(0, -AUDIT_TAIL.length), link(line.url, AUDIT_TAIL)];
+    else if (line.url) parts = [text, ' · ', link(line.url, 'the audit runs')];
+    return h('p', { class: `hc-audit-line is-${kind}`, role: kind === 'breach' ? 'alert' : null }, ...parts);
+  }
+
+  // -> the nodes to draw ([] when all is clear); never rejects
+  async function auditNodes() {
+    try {
+      return (await auditRead()).map(auditLineNode);
+    } catch (e) {
+      if (quiet(e)) return [];
+      return [h('p', { class: 'hc-audit-quiet', role: 'status' }, AUDIT_QUIET_TEXT,
+        link(C.AUDIT_WORKFLOW_URL, 'the Actions page'))];
     }
   }
 
@@ -3724,8 +3915,32 @@
     });
   }
 
+  // ---- a project page: "Your edit rights" at the top of the aside (D3a)
+  async function decorateProjectRights(box, gen) {
+    const id = box.getAttribute('data-hc-project') || '';
+    if (!PROJECT_ID_SAFE_RE.test(id)) return;
+    const data = await rightsData();
+    drawIf(box, gen, () => {
+      if (box.querySelector('.hc-rights')) return;
+      const right = C.projectRight(state.role, sessionLogin(), id, data.contrib);
+      const text = C.rightsText(right);
+      if (!text) return;
+      let label = null;
+      if (right.can === true) label = 'Edit this project';
+      else if (state.role && state.role.key === 'push') label = 'Propose a change';
+      const btn = label ? h('button', { type: 'button', class: right.can === true ? 'cms-btn cms-btn-primary' : 'cms-btn',
+        'data-action': 'rights-edit' }, label) : null;
+      // the header switch's own function: Editor mode on, at this page
+      if (btn) btn.addEventListener('click', () => setEditor(true));
+      box.insertBefore(kept(h('section', { class: 'hc-rights', 'data-hc-members': true, 'aria-label': 'Your edit rights' },
+        h('p', { class: 'hc-rights-label', text: 'Your edit rights' }),
+        h('p', { class: 'hc-rights-text', text }),
+        btn)), box.firstChild);
+    });
+  }
+
   const MEMBER_SURFACES = Object.freeze({ lab: decorateLab, people: decoratePeople, popover: decoratePopover,
-    authors: decorateAuthors });
+    authors: decorateAuthors, 'project-rights': decorateProjectRights });
 
   /* Decorate every marked surface not yet done; a no-op unless membersOn().
      Members-only detail is a page-local extra: it never breaks the Editor. */

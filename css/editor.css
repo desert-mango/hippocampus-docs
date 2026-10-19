@@ -418,6 +418,29 @@ button.hc-m-row:focus-visible { outline: 2px solid var(--accent); outline-offset
 .hc-m-authors { margin: .6rem 0 0; padding: .55rem .7rem; border: 1px dashed var(--edge); border-radius: 8px; }
 .hc-m-authors .hc-m-label { margin: 0 0 .3rem; color: var(--muted); font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; }
 .hc-m-line { margin: .25rem 0; line-height: 1.6; color: var(--body); }
+/* a project page: "Your edit rights" at the top of the aside box (per-project rights, D3a) */
+.hc-rights { display: grid; gap: .45rem; padding: .6rem .7rem; border: 1px dashed var(--edge); border-radius: 8px;
+  font-size: .8rem; line-height: 1.5; min-width: 0; }
+.hc-rights p { margin: 0; }
+.hc-rights-label { color: var(--muted); font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; }
+.hc-rights-text { color: var(--body); overflow-wrap: anywhere; }
+.hc-rights .cms-btn { justify-self: start; }
+/* Editor on: the same sentence under the Changes header, who publishes a proposal, and the rights audit */
+.hc-rights-line { margin: .45rem 0 .2rem; padding: .4rem .55rem; border: 1px dashed var(--edge); border-radius: 8px;
+  font-size: .78rem; line-height: 1.5; color: var(--body); overflow-wrap: anywhere; }
+.hc-rights-line[hidden] { display: none; }
+.hc-who-publishes { margin: .55rem 0; font-size: .8rem; line-height: 1.5; color: var(--heading); overflow-wrap: anywhere; }
+.hc-who-label { color: var(--muted); }
+.hc-audit { display: grid; gap: .4rem; margin: .2rem 0 .9rem; }
+.hc-audit[hidden] { display: none; }
+.hc-audit-line, .hc-audit-quiet { margin: 0; font-size: .78rem; line-height: 1.5; overflow-wrap: anywhere; }
+.hc-audit-line { padding: .45rem .6rem; border: 1px solid var(--edge); border-radius: 8px; color: var(--body-soft); }
+.hc-audit-line.is-breach { color: color-mix(in srgb, var(--warn) 62%, var(--heading)); font-weight: 600;
+  border-color: color-mix(in srgb, var(--warn) 50%, var(--edge)); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.hc-audit-line.is-missing, .hc-audit-line.is-unjudged { border-style: dashed; }
+.hc-audit-line a, .hc-audit-quiet a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.hc-audit-line a:focus-visible, .hc-audit-quiet a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.hc-audit-quiet { color: var(--muted); }
 
 /* Phones: the tray is a bottom sheet; the handle sits at the bottom edge. */
 @media (max-width: 767px) {

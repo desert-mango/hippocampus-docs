@@ -3665,3 +3665,276 @@ test('js/editor.js New person on my open proposal: an image already proposed on 
   assert.equal(JSON.parse(d.files['data/people.json']).groups[1].people.at(-1).photo, proposed.url);
   assert.deepEqual(page.github().filter((c) => c.method !== 'GET'), []);
 });
+
+// ==================================================== per-project edit rights ===
+/* D3b/c, A2, A5, A6, A8, A9, A13(a): the rights surfaces in Editor mode. The
+   rights are read from the SERVED data/graph/contributors.json and
+   data/projects.json (here the committed files, through HC.fetchJSON), never
+   from a proposal's head. NBauschmann has commits in core-stack's lab repos;
+   bob has none anywhere. */
+{
+const RIGHTS_ROUTE = '/projects/core-stack';
+const RIGHTS_FILE = 'content/projects/core-stack.md';
+const RIGHTS_TEXT = readRepo(RIGHTS_FILE);
+const CONTRIB = JSON.parse(readRepo('data/graph/contributors.json'));
+const PROJECTS = JSON.parse(readRepo('data/projects.json'));
+const PUSH = { key: 'push', label: 'Editor', canPush: true };
+const READ = { key: 'read', label: 'Read-only', canPush: false };
+const as = (login) => C.makeSession(TOKEN, null, login, Date.now());
+const textOf = (el) => (el ? el.textContent : null);
+const byClass = (root, c) => findAll(root, (e) => e.classList.contains(c));
+const buttons = (card) => ['approve', 'request-changes', 'merge', 'update', 'close']
+  .filter((a) => findAll(card, (e) => e.tagName === 'BUTTON' && e.attrs['data-action'] === a).length);
+
+test('Changes, on a project page: the rights sentence under the header; none on a page that is not a project', async () => {
+  const page = await editorOn({ hash: `#${RIGHTS_ROUTE}`, session: as('NBauschmann') });
+  await openTab(page, 'changes');
+  const line = byClass(page.tray(), 'hc-rights-line')[0];
+  assert.ok(line, 'the rights line');
+  assert.equal(line.textContent, C.rightsText(C.projectRight(PUSH, 'NBauschmann', 'core-stack', CONTRIB)));
+  assert.match(line.textContent, /^You can edit this project: you have commits in/);
+  const other = await editorOn({ hash: `#${RIGHTS_ROUTE}` });
+  await openTab(other, 'changes');
+  assert.match(textOf(byClass(other.tray(), 'hc-rights-line')[0]), /^You have no commits in this project's lab repos yet/);
+  const setup = await editorOn({ session: as('NBauschmann') });
+  await openTab(setup, 'changes');
+  assert.equal(byClass(setup.tray(), 'hc-rights-line').length, 0, 'a setup page has no project rights line');
+});
+
+test('Changes, read-only on a project page: the read-only sentence', async () => {
+  const page = await editorOn({ hash: `#${RIGHTS_ROUTE}`, variant: 'readonly', session: as('kyle-nelson-berkeley') });
+  await openTab(page, 'changes');
+  assert.equal(textOf(byClass(page.tray(), 'hc-rights-line')[0]), 'Read-only: ask a Maintainer for write access.');
+});
+
+async function proposeOn(route, file, text, opts) {
+  const page = await editorOn(Object.assign({ hash: `#${route}` }, opts));
+  const i = blocksOf(text).findIndex((b) => b.kind === 'paragraph');
+  await page.send({ type: 'hc-block-select', index: i });
+  await page.type(page.textarea(), 'Changed.\n\n');
+  const row = page.all((e) => e.attrs['data-draft'] !== undefined)[0];
+  findAll(row, (e) => e.attrs['data-action'] === 'propose-draft')[0].click();
+  await settle();
+  return byClass(page.tray(), 'hc-propose-who')[0];
+}
+
+test('Propose: the closing line says who publishes — the project\'s contributors, or a Maintainer and why', async () => {
+  const mine = await proposeOn(RIGHTS_ROUTE, RIGHTS_FILE, RIGHTS_TEXT, { session: as('NBauschmann') });
+  assert.ok(mine, 'the who-publishes line');
+  assert.equal(mine.textContent, 'This makes one commit on a new branch and opens a proposal on GitHub. '
+    + 'Contributors of Core software stack (ROS 2) and Maintainers can publish this.');
+  const theirs = await proposeOn(RIGHTS_ROUTE, RIGHTS_FILE, RIGHTS_TEXT);
+  assert.equal(theirs.textContent, 'This makes one commit on a new branch and opens a proposal on GitHub. '
+    + 'A Maintainer publishes this because it also changes another project\'s page (Core software stack (ROS 2)).');
+  const setup = await proposeOn(PAGE_ROUTE, PAGE_FILE, PAGE_TEXT);
+  assert.equal(setup.textContent, 'This makes one commit on a new branch and opens a proposal on GitHub. '
+    + 'A Maintainer publishes this because it also changes a page that is not a project page.');
+});
+
+/* PR #2: opened by NBauschmann, it changes core-stack's story page only. */
+const PR2_HEAD = `e2${'0'.repeat(38)}`;
+const PR2_MOVED = `e3${'0'.repeat(38)}`;
+const GREEN = (head) => ({ total_count: 1, check_runs: [{ id: 4242, name: 'check', status: 'completed', conclusion: 'success',
+  head_sha: head, app: { slug: 'github-actions' }, html_url: 'https://github.com/desert-mango/hippocampus-docs/actions/runs/4242' }] });
+function storyProposal() {
+  const pull = Object.assign({}, PR1, { number: 2, title: 'Core stack: a better intro', created_at: '2026-10-01T08:00:00Z',
+    user: Object.assign({}, PR1.user, { login: 'NBauschmann' }),
+    head: Object.assign({}, PR1.head, { sha: PR2_HEAD, ref: 'cms/nbauschmann/core-stack-intro' }) });
+  return {
+    pulls: [pull],
+    files: { 2: [{ filename: RIGHTS_FILE, status: 'modified', additions: 1, deletions: 1, changes: 2, patch: '@@ -1 +1 @@' }] },
+    contents: { [PR2_HEAD]: { [RIGHTS_FILE]: `${RIGHTS_TEXT}More.\n` } },
+    compare: { [PR2_HEAD]: MAIN_SHA },
+    checks: { [PR2_HEAD]: GREEN(PR2_HEAD) },
+  };
+}
+async function openCard(page, n) {
+  await openTab(page, 'proposals');
+  await page.follow(page.linkTo(`#/review/${n}`));
+  return page.one((e) => e.attrs['data-pr'] === String(n));
+}
+
+test('Review: each open card says who can publish, from the PR\'s files and the served rights', async () => {
+  const page = await editorOn({ hash: `#${UBUNTU_ROUTE}` });
+  const card = await openCard(page, 1);
+  const line = byClass(card, 'hc-who-publishes')[0];
+  assert.ok(line, 'the Who can publish line');
+  assert.equal(line.textContent, 'Who can publish: A Maintainer publishes this because it also changes a page that is not a project page.');
+  const story = await editorOn({ extra: storyProposal() });
+  const two = await openCard(story, 2);
+  assert.equal(textOf(byClass(two, 'hc-who-publishes')[0]),
+    'Who can publish: Contributors of Core software stack (ROS 2) and Maintainers can publish this.');
+  // the rights are the served file's (HC.fetchJSON), never read from GitHub at any ref
+  assert.ok(!story.github().some((c) => /contents\/data\/graph\/contributors\.json/.test(c.url)));
+});
+
+test('Review: an Editor with commits in the project gets Merge; an Editor without does not; Maintainers keep all', async () => {
+  const yes = await editorOn({ extra: storyProposal(), session: as('NBauschmann') });
+  assert.deepEqual(buttons(await openCard(yes, 2)), ['approve', 'request-changes', 'merge', 'update', 'close']);
+  const no = await editorOn({ extra: storyProposal() });
+  assert.deepEqual(buttons(await openCard(no, 2)), ['approve', 'request-changes', 'update', 'close']);
+  // PR #1 (setup pages) for the same contributor: no Merge
+  const setup = await editorOn({ extra: storyProposal(), session: as('NBauschmann') });
+  assert.deepEqual(buttons(await openCard(setup, 1)), ['approve', 'request-changes', 'update', 'close']);
+  const maint = await editorOn({ extra: storyProposal(), variant: 'maintain' });
+  assert.deepEqual(buttons(await openCard(maint, 1)), ['approve', 'request-changes', 'merge', 'update', 'close']);
+});
+
+/* A6: an Editor's merge reads the proposal (head) and its files again first. */
+function mergeWorld(moveHead) {
+  const writes = [];
+  let pullReads = 0;
+  const extra = storyProposal();
+  const intercept = (url, init) => {
+    const method = String(init.method || 'GET').toUpperCase();
+    if (method === 'GET' && url === `${REPO_API}/pulls/2`) {
+      pullReads += 1;
+      if (moveHead && pullReads > 1) {
+        return answer(200, Object.assign({}, extra.pulls[0], { head: Object.assign({}, extra.pulls[0].head, { sha: PR2_MOVED }) }));
+      }
+    }
+    return null;
+  };
+  const onWrite = (method, url, body) => {
+    writes.push({ method, url, body });
+    return { status: 200, body: { merged: true, sha: 'f'.repeat(40) } };
+  };
+  return { extra, intercept, onWrite, writes, reads: () => pullReads };
+}
+
+test('A6: an Editor\'s Merge re-reads the head and the files, then merges pinned to that head', async () => {
+  const w = mergeWorld(false);
+  const page = await editorOn({ extra: w.extra, intercept: w.intercept, onWrite: w.onWrite, session: as('NBauschmann') });
+  const card = await openCard(page, 2);
+  const before = page.github().length;
+  findAll(card, (e) => e.tagName === 'BUTTON' && e.attrs['data-action'] === 'merge')[0].click();
+  await settle();
+  const after = page.github().slice(before).map((c) => `${c.method} ${c.url.slice(REPO_API.length)}`);
+  const merge = after.indexOf('PUT /pulls/2/merge');
+  assert.ok(merge > 0, after.join('\n'));
+  assert.ok(after.slice(0, merge).includes('GET /pulls/2'), 'the head is read again before the merge');
+  assert.ok(after.slice(0, merge).some((c) => c.indexOf('GET /pulls/2/files?') === 0), 'the files are read again before the merge');
+  assert.deepEqual(w.writes.map((x) => [x.method, x.url.slice(REPO_API.length), x.body.sha]), [['PUT', '/pulls/2/merge', PR2_HEAD]]);
+});
+
+test('A6: the head moved since the card was drawn — no merge request is sent; the stale text, and the card is drawn again', async () => {
+  const w = mergeWorld(true);
+  const page = await editorOn({ extra: w.extra, intercept: w.intercept, onWrite: w.onWrite, session: as('NBauschmann') });
+  const card = await openCard(page, 2);
+  const reads = w.reads();
+  findAll(card, (e) => e.tagName === 'BUTTON' && e.attrs['data-action'] === 'merge')[0].click();
+  await settle();
+  assert.deepEqual(w.writes, [], 'no merge request');
+  assert.ok(w.reads() >= reads + 2, 'read again for the check, and again for the redraw');
+  const now = page.one((e) => e.attrs['data-pr'] === '2');
+  assert.match(now.textContent, new RegExp(`Not merged: it ${C.STALE_TEXT}\\.`));
+  assert.notEqual(now, card, 'the card was drawn again');
+});
+
+test('A6: a Maintainer\'s Merge is today\'s: one PUT pinned to the head shown, no extra reads', async () => {
+  const w = mergeWorld(false);
+  const page = await editorOn({ extra: w.extra, intercept: w.intercept, onWrite: w.onWrite, variant: 'maintain' });
+  const card = await openCard(page, 2);
+  const reads = w.reads();
+  const before = page.github().length;
+  findAll(card, (e) => e.tagName === 'BUTTON' && e.attrs['data-action'] === 'merge')[0].click();
+  await settle();
+  const after = page.github().slice(before).map((c) => `${c.method} ${c.url.slice(REPO_API.length)}`);
+  assert.equal(after[0], 'PUT /pulls/2/merge', 'the merge is the first request');
+  assert.equal(w.reads(), reads + 1, 'only the redraw reads the proposal again');
+  assert.deepEqual(w.writes.map((x) => x.body.sha), [PR2_HEAD]);
+});
+
+// ---- the audit lines on the Proposals home (members only)
+const DAY = 864e5;
+const iso = (msAgo) => new Date(Date.now() - msAgo).toISOString();
+const RUN = (id, sha, conclusion, msAgo) => ({ id, head_sha: sha, status: 'completed', conclusion, created_at: iso(msAgo),
+  html_url: `https://github.com/desert-mango/hippocampus-docs/actions/runs/${id}` });
+const HUMAN = `d1${'0'.repeat(38)}`;
+const DERIVE = `d2${'0'.repeat(38)}`;
+const commit = (sha, msAgo, message, login) => ({ sha, committer: { login }, commit: { message,
+  author: { date: iso(msAgo) }, committer: { date: iso(msAgo) } } });
+const auditOf = (page) => byClass(page.tray(), 'hc-audit-line');
+async function proposalsHome(opts) {
+  const page = await editorOn(opts);
+  await openTab(page, 'proposals');
+  return page;
+}
+
+test('audit: a failed rights run within 14 days is a breach line, from the status=failure read ONLY', async () => {
+  // ten green runs on the unfiltered read (none failed there): the breach can only come from the failures read
+  const runs = { total_count: 10, workflow_runs: Array.from({ length: 10 }, (_, i) => RUN(100 + i, `a${i}`.padEnd(40, '0'), 'success', i * 3600e3)) };
+  const page = await proposalsHome({ extra: { auditRuns: runs,
+    auditFailures: { total_count: 1, workflow_runs: [RUN(99, 'b'.repeat(40), 'failure', 3 * DAY)] } } });
+  const lines = auditOf(page);
+  assert.equal(lines.length, 1, page.tray().textContent);
+  assert.ok(lines[0].classList.contains('is-breach'));
+  assert.match(lines[0].textContent, /^Published outside the rules: \d{4}-\d\d-\d\d — see the audit$/);
+  const a = findAll(lines[0], (e) => e.tagName === 'A')[0];
+  assert.equal(a.attrs.href, 'https://github.com/desert-mango/hippocampus-docs/actions/runs/99');
+  const gets = page.github().map((c) => c.url);
+  for (const p of [C.AUDIT_RUNS_PATH, C.AUDIT_FAILURES_PATH, C.MAIN_COMMITS_PATH]) {
+    assert.ok(gets.includes(`https://api.github.com${p}`), p);
+  }
+  // the lines sit above "Open proposals"
+  const view = byClass(page.tray(), 'hc-tray-view')[0];
+  const order = view.childNodes.map((n) => (n.classList && n.classList.contains('hc-audit') ? 'audit' : n.textContent));
+  assert.ok(order.indexOf('audit') >= 0 && order.indexOf('audit') < order.indexOf('Open proposals'), order.join(' | '));
+});
+
+test('audit: main\'s newest push (not a derive commit) with no rights run is the missing line', async () => {
+  const page = await proposalsHome({ extra: {
+    mainCommits: [commit(DERIVE, 60e3, 'derive: regenerate derived data after d1d1d1d', 'github-actions[bot]'),
+      commit(HUMAN, 3600e3, 'docs: a human push', 'kyle-nelson-berkeley')],
+    auditChecks: { [HUMAN]: { total_count: 0, check_runs: [] } },
+  } });
+  const lines = auditOf(page);
+  assert.equal(lines.length, 1, page.tray().textContent);
+  assert.ok(lines[0].classList.contains('is-missing'));
+  assert.match(lines[0].textContent, /^The rights audit did not run on main's latest push — tell Desert Mango/);
+  assert.ok(!page.github().some((c) => c.url.indexOf(`/commits/${DERIVE}/check-runs`) >= 0), 'a derive commit is not judged');
+});
+
+test('audit: an "unjudged" annotation on the newest judged commit\'s rights-audit run is its own line (raw rows, with title)', async () => {
+  const page = await proposalsHome({ extra: {
+    auditRuns: { total_count: 1, workflow_runs: [RUN(7, HUMAN, 'success', 3600e3)] },
+    mainCommits: [commit(HUMAN, 3600e3, 'docs: a human push', 'kyle-nelson-berkeley')],
+    auditChecks: { [HUMAN]: { total_count: 2, check_runs: [
+      { id: 5, name: C.AUDIT_CHECK_NAME, app: { slug: 'not-actions' } },
+      { id: 77, name: C.AUDIT_CHECK_NAME, app: { slug: 'github-actions' } }] } },
+    annotations: { 77: [{ path: '.github', start_line: 1, annotation_level: 'warning', title: 'something else', message: 'x' },
+      { path: '.github', start_line: 1, annotation_level: 'warning', title: `${C.UNJUDGED_TITLE}`, message: 'd1d1d1d GitHub answered 502' }] },
+  } });
+  const lines = auditOf(page);
+  assert.equal(lines.length, 1, page.tray().textContent);
+  assert.ok(lines[0].classList.contains('is-unjudged'));
+  assert.match(lines[0].textContent, /^The audit could not judge a recent publish \(GitHub was unreachable\): d1d1d1d GitHub answered 502/);
+  assert.ok(page.github().some((c) => c.url.indexOf('/check-runs/77/annotations?per_page=100&page=1') >= 0), 'the GitHub Actions run');
+  assert.ok(!page.github().some((c) => c.url.indexOf('/check-runs/5/annotations') >= 0), 'never another App\'s run');
+});
+
+test('audit: any read that fails is ONE quiet line linking the Actions page — never a silent all-clear', async () => {
+  for (const bad of [C.AUDIT_RUNS_PATH, C.AUDIT_FAILURES_PATH, C.MAIN_COMMITS_PATH]) {
+    const page = await proposalsHome({
+      intercept: (url) => (url === `https://api.github.com${bad}` ? answer(500, { message: 'boom' }) : null) });
+    assert.equal(auditOf(page).length, 0, bad);
+    const quiet = byClass(page.tray(), 'hc-audit-quiet');
+    assert.equal(quiet.length, 1, bad);
+    assert.equal(quiet[0].textContent, 'Could not check the rights audit right now — see the Actions page');
+    assert.equal(findAll(quiet[0], (e) => e.tagName === 'A')[0].attrs.href, C.AUDIT_WORKFLOW_URL);
+  }
+  // the newest commit's check-runs read failing counts too
+  const page = await proposalsHome({ extra: { mainCommits: [commit(HUMAN, 60e3, 'docs: x', 'kyle-nelson-berkeley')] } });
+  assert.equal(byClass(page.tray(), 'hc-audit-quiet').length, 1, 'commits/<sha>/check-runs answered 404');
+});
+
+test('audit: all clear draws nothing; a read-only role never reads the audit', async () => {
+  const page = await proposalsHome({});
+  assert.equal(auditOf(page).length, 0);
+  assert.equal(byClass(page.tray(), 'hc-audit-quiet').length, 0);
+  assert.ok(page.github().some((c) => c.url === `https://api.github.com${C.AUDIT_RUNS_PATH}`), 'the reads were made');
+  const reader = await proposalsHome({ variant: 'readonly' });
+  assert.ok(!reader.github().some((c) => /actions\/workflows|commits\?sha=main/.test(c.url)), 'no audit read for read-only');
+  assert.equal(byClass(reader.tray(), 'hc-audit').length, 0);
+});
+}
