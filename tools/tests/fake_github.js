@@ -1,6 +1,6 @@
 // Author: Kyle Nelson
 // Project: https://hippocampus-docs.vercel.app/#/projects/docs-and-site
-// Last substantive modification: 2 October 2026
+// Last substantive modification: 19 October 2026
 // Affiliation: TUHH HippoCampus Robotics
 // Purpose: One fake GitHub route table over the U0 fixtures, for the node tests and the localhost Editor walk.
 /* The fake GitHub (plan D-C). ONE route table, used by

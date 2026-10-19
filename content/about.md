@@ -46,3 +46,9 @@ Small fixes: edit the Markdown, run the check, commit. New setup pages: add the 
 `content/setup/<group>/` and a manifest entry in `data/setup.json`. New projects: add the
 entry in `data/projects.json` and a body in `content/projects/`. The check gate will tell
 you what is missing — its failure messages are written to be followed.
+
+**Who can edit what.** The site also knows who worked on what: once a day it reads each
+person's commits across the lab's GitHub repositories. A signed-in lab member can publish
+changes to the projects they have contributed to; everything else is proposed, and the
+Maintainers approve changes across the whole site. A project page shows a member their own
+rights in plain words, and an audit checks every published change afterwards.

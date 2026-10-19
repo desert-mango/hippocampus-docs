@@ -1,6 +1,6 @@
 // Author: Kyle Nelson
 // Project: https://hippocampus-docs.vercel.app/#/projects/docs-and-site
-// Last substantive modification: 22 September 2026
+// Last substantive modification: 19 October 2026
 // Affiliation: TUHH HippoCampus Robotics
 // Purpose: Pure logic of the CMS signed-in area: roles, routes, sign-in, session, GitHub client, preview host, editor.
 /* HCCore — everything in cms/ that is logic rather than DOM, so node can test
@@ -1049,7 +1049,7 @@
   const OUTSIDE_REASON = Object.freeze({
     'picture-list': () => 'the shared picture list',
     'project-facts': () => 'the project facts list',
-    'other-project': (name) => `another project's page (${name})`,
+    'other-project': (name) => `the page of ${name}, a project you cannot publish changes to`,
     'other-page': () => 'a page that is not a project page',
     code: () => 'the site\'s code',
     derived: () => 'derived files',
@@ -1069,7 +1069,7 @@
     if (first) {
       const reason = Object.prototype.hasOwnProperty.call(OUTSIDE_REASON, first.kind)
         ? OUTSIDE_REASON[first.kind](nameOf(first.projectId)) : null;
-      return reason ? `A Maintainer publishes this because it also changes ${reason}.` : MAINTAINER;
+      return reason ? `A Maintainer publishes this because it changes ${reason}.` : MAINTAINER;
     }
     const ids = listOf(right.projects).filter((id) => typeof id === 'string' && id);
     if (!ids.length) return MAINTAINER;

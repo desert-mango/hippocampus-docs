@@ -1,6 +1,6 @@
 // Author: Kyle Nelson
 // Project: https://hippocampus-docs.vercel.app/#/projects/docs-and-site
-// Last substantive modification: 2 October 2026
+// Last substantive modification: 19 October 2026
 // Affiliation: TUHH HippoCampus Robotics
 // Purpose: Test the Editor mode's parent side (js/editor.js) in a vm over a fake DOM and the fake GitHub.
 /* js/editor.js runs in the site's own page once a session exists (plan D-C,
@@ -3725,10 +3725,10 @@ test('Propose: the closing line says who publishes — the project\'s contributo
     + 'Contributors of Core software stack (ROS 2) and Maintainers can publish this.');
   const theirs = await proposeOn(RIGHTS_ROUTE, RIGHTS_FILE, RIGHTS_TEXT);
   assert.equal(theirs.textContent, 'This makes one commit on a new branch and opens a proposal on GitHub. '
-    + 'A Maintainer publishes this because it also changes another project\'s page (Core software stack (ROS 2)).');
+    + 'A Maintainer publishes this because it changes the page of Core software stack (ROS 2), a project you cannot publish changes to.');
   const setup = await proposeOn(PAGE_ROUTE, PAGE_FILE, PAGE_TEXT);
   assert.equal(setup.textContent, 'This makes one commit on a new branch and opens a proposal on GitHub. '
-    + 'A Maintainer publishes this because it also changes a page that is not a project page.');
+    + 'A Maintainer publishes this because it changes a page that is not a project page.');
 });
 
 /* PR #2: opened by NBauschmann, it changes core-stack's story page only. */
@@ -3759,7 +3759,7 @@ test('Review: each open card says who can publish, from the PR\'s files and the 
   const card = await openCard(page, 1);
   const line = byClass(card, 'hc-who-publishes')[0];
   assert.ok(line, 'the Who can publish line');
-  assert.equal(line.textContent, 'Who can publish: A Maintainer publishes this because it also changes a page that is not a project page.');
+  assert.equal(line.textContent, 'Who can publish: A Maintainer publishes this because it changes a page that is not a project page.');
   const story = await editorOn({ extra: storyProposal() });
   const two = await openCard(story, 2);
   assert.equal(textOf(byClass(two, 'hc-who-publishes')[0]),

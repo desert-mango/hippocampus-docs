@@ -1,6 +1,6 @@
 // Author: Kyle Nelson
 // Project: https://hippocampus-docs.vercel.app/#/projects/docs-and-site
-// Last substantive modification: 21 September 2026
+// Last substantive modification: 19 October 2026
 // Affiliation: TUHH HippoCampus Robotics
 // Purpose: Test the CMS shell's pure logic: roles, routes, PR lists, sign-in, session, API guard, preview host.
 /* Unit tests for js/cms-core.js — everything in the signed-in area that is
@@ -1636,10 +1636,10 @@ test('whoCanPublishText: the Review tab line for every kind', () => {
     'Contributors of HippoCampus vehicle and solo and Maintainers can publish this.', 'a name falls back to the id');
   assert.equal(w('admin', ['content/projects/vehicle.md', 'content/projects/acoustics.md', 'content/projects/solo.md']),
     'Contributors of HippoCampus vehicle, Acoustics and solo and Maintainers can publish this.');
-  const because = (s) => `A Maintainer publishes this because it also changes ${s}.`;
+  const because = (s) => `A Maintainer publishes this because it changes ${s}.`;
   assert.equal(w('push', ['content/projects/vehicle.md', 'data/cloudinary-manifest.json']), because('the shared picture list'));
   assert.equal(w('push', ['data/projects.json']), because('the project facts list'));
-  assert.equal(w('push', ['content/projects/acoustics.md']), because('another project\'s page (Acoustics)'));
+  assert.equal(w('push', ['content/projects/acoustics.md']), because('the page of Acoustics, a project you cannot publish changes to'));
   assert.equal(w('push', ['content/about.md']), because('a page that is not a project page'));
   assert.equal(w('push', ['js/app.js']), because('the site\'s code'));
   assert.equal(w('push', ['search/site.json']), because('derived files'));

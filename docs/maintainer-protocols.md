@@ -4,7 +4,9 @@
 merge in the site's Review tab. Updated 22 September 2026: the site editor (section 1b) and the
 Media tab (section 7). Updated 2 October 2026: the site editor now lives on the site's own pages
 (Editor mode), and the old editor at `/cms/` is gone (see the note after the quick answers).
-The github.com pencil (section 1) stays as a second way to make a change.*
+The github.com pencil (section 1) stays as a second way to make a change. Updated 19 October
+2026: per-project edit rights (section 2b) — lab members can publish changes to the projects
+they have commits in.*
 
 This page is for Nathalie (the site's owner) and for lab members. You do not need to code.
 You need a GitHub account and a web browser.
@@ -54,7 +56,10 @@ A few words used on this page:
    site's code.
 8. **When a rename or removal is refused:** put the old id back so the check turns green, and ask
    Desert Mango to do the rename or removal for you.
-9. **To edit a page in the site editor:** open the page on the site, click **Edit this page**
+9. **Can I merge my own change?** Yes, when it changes only the story page of a project you
+   have commits in — your card then shows **Merge** and its "Who can publish" line names the
+   project. For anything else a Maintainer merges (section 2b).
+10. **To edit a page in the site editor:** open the page on the site, click **Edit this page**
    at the bottom (or **Sign in to edit** if you are not signed in yet), click the block you want
    to change, change its text in the **Changes** tab, then click **Propose…** and **Propose**
    (section 1b).
@@ -71,15 +76,18 @@ repository.
 |---|---|---|---|
 | Admin | Admin | Nathalie, Desert Mango | Everything, including adding and removing people |
 | Maintain | Maintainer | Trusted reviewers that Nathalie names | Review, approve, request changes, merge, update from main (bring a proposal up to date with the newest main) |
-| Write | Editor | Lab members | Edit and propose changes, and upload pictures; a proposal's card shows them **Approve**, **Request changes**, **Update from main** and **Close**, but no **Merge** button. An Editor's **Approve** records their review on the proposal; it does not merge it |
+| Write | Editor | Lab members | Edit and propose changes, and upload pictures; a proposal's card shows them **Approve**, **Request changes**, **Update from main** and **Close**. They also get **Merge** on one kind of proposal: a change to the story page of a project they have commits in (section 2b). An Editor's **Approve** records their review on the proposal; it does not merge it |
 | Read, or none | Read-only | Everyone else | Can read the public site and look at proposals; cannot propose or review |
 
 The badge shows in the header, next to your name, once you are signed in.
 
-Nathalie and the Maintainers merge. An Editor's **Approve** is a useful second opinion, but
-only Nathalie or a Maintainer turns a proposal into a merge. A Write member could still merge on
-github.com, because nothing on the repository blocks a merge on purpose. The rule is simply: lab
-members propose, Nathalie and the Maintainers merge.
+Nathalie and the Maintainers merge across the whole site. A lab member merges only their own
+projects' story pages (section 2b); for everything else an Editor's **Approve** is a useful
+second opinion, and Nathalie or a Maintainer turns the proposal into a merge. A Write member
+could still merge anything on github.com, because nothing on the repository blocks a merge on
+purpose; the rights audit (section 2b) makes such a merge visible afterwards. The rule is
+simply: lab members publish the projects they work on and propose the rest; Nathalie and the
+Maintainers merge everything.
 
 ## 1. Make a change on github.com (lab members)
 
@@ -259,6 +267,65 @@ Other things the card and the bar can say:
   for that part.
 - With the Read-only badge, a card says "You can read this proposal. Reviewing it needs write
   access to this site's repository." and shows no buttons.
+- The line **Who can publish** on a card, and an Editor's **Merge** button, follow the
+  per-project rule of section 2b.
+
+## 2b. Who can edit which project (lab members)
+
+The site knows who worked on what. Once a day it reads, from the lab's public GitHub
+repositories, how many commits each GitHub login has in each repository, and files that under
+each project (the file `data/graph/contributors.json`, which the robot rebuilds). From that, one
+rule, written once in the site's code:
+
+- **Admins and Maintainers** can publish every page, as before.
+- **An Editor** (a lab member with the Write role) can publish a change to a project's story
+  page when their GitHub login has at least one commit in at least one of that project's own
+  lab repositories. (The story page is the text under the project's title,
+  `content/projects/<id>.md`.)
+- Everything else — the project facts list (`data/projects.json`), the picture list, new
+  projects, setup pages, agent-tool pages, the About page, and the site's code — is still
+  published by a Maintainer. An Editor proposes it, as before.
+- With the Read-only badge nothing changes.
+
+**Where you see it.**
+
+- On a project page, signed in with Editor mode **off**, the box on the right starts with
+  **Your edit rights**: one sentence, for example "You can edit this project: you have commits
+  in 2 of its 3 lab repos (hardware, firmware).", or "You have no commits in this project's lab
+  repos yet, so a Maintainer publishes your changes. You can still propose one." Under it, the
+  button **Edit this project** (or **Propose a change**) turns Editor mode on. A project whose
+  code lives outside the lab's GitHub says so; a Maintainer publishes those.
+- In Editor mode on a project page, the **Changes** tab repeats that sentence under its
+  header, and the **Propose** panel says who will publish the proposal.
+- In the **Proposals** tab, every card has a line **Who can publish**: "Contributors of
+  <project> and Maintainers can publish this." or "A Maintainer publishes this because it
+  changes <what>" — the project facts list, the picture list, a page that is not a project
+  page, the site's code, or the page of a project you have no commits in. When you can
+  publish it, the card shows **Merge** for you too. Right before your merge the site reads the
+  proposal once more; if it changed since you looked, the card says "Not merged: it changed
+  since you looked, reload." and you look again.
+
+**The rights audit.** After every push to main, a check named `rights-audit` (on the
+repository's Actions page) reads who published each change and judges it by the same rule.
+If someone published outside the rule — for example by merging on github.com — that commit
+gets a red ✗ on GitHub, and the Proposals tab shows "Published outside the rules: <date> —
+see the audit" to every member for 14 days. If the audit did not run on the latest push, the
+tab says "The rights audit did not run on main's latest push — tell Desert Mango". If GitHub
+was unreachable while it judged a change, the tab says the publish could not be judged.
+Nobody is paged: Nathalie and the Maintainers see these lines in the Proposals tab and on the
+Actions page. The audit only reads; it never changes anything.
+
+**What the audit does not do.** GitHub itself still lets any Write member merge or push on
+github.com. Nothing blocks that on purpose (it was decided not to add branch protection, so a
+lab member never meets a locked door). The audit makes such a publish visible afterwards; it
+does not prevent it. The audit's own rules are judged from the commit before the push, so a
+push cannot change the code that judges it — except the workflow file itself, which Desert
+Mango reviews like every other change to the site's code.
+
+**If your commits are not counted.** The counts come from GitHub's public contributor
+statistics for the lab's organisation. They refresh once a day. A commit made under another
+email or login, or in a repository that is not the project's own (a fork, or a repository
+listed as external), does not count. If you believe the count is wrong, tell Desert Mango.
 
 ## 3. When the check is red
 
