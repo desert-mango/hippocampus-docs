@@ -26,7 +26,9 @@
                             checks: {<head sha>: check-runs payload},
                             updates: {<n>: <new head sha>},
                             trees: {<commit sha>: <tree sha>},
-                            orgCommits, repoCommits, orgDeny (U4, below)}
+                            orgCommits, repoCommits, orgDeny (U4, below),
+                            auditRuns, auditFailures, mainCommits,
+                            auditChecks, annotations (the rights audit, below)}
                          They join pulls?state=…, answer pulls/<n>,
                          pulls/<n>/files, contents at their head sha,
                          compare/<x>...<head>, commits/<head>/check-runs and
@@ -53,6 +55,18 @@
                              answers 403 to a request WITH an Authorization
                              header ('token': the anonymous retry answers),
                              or to every request ('all').
+                         The rights audit (the Review tab's audit lines; the
+                         three fixed query shapes of HCCore.AUDIT_RUNS_PATH,
+                         AUDIT_FAILURES_PATH and MAIN_COMMITS_PATH, exactly):
+                           auditRuns      …/actions/workflows/rights.yml/runs?branch=main&per_page=10
+                           auditFailures  …?branch=main&status=failure&per_page=5
+                                          (both default {total_count: 0, workflow_runs: []})
+                           mainCommits    …/commits?sha=main&per_page=5 (default [])
+                           auditChecks    {<commit sha>: check-runs payload}: that
+                                          commit's commits/<sha>/check-runs
+                           annotations    {<check run id>: rows | {pages: [rows, …]}}:
+                                          check-runs/<id>/annotations, raw rows
+                                          (with `title`), paged as above
      -> {fetch(url, init), calls, MAIN_SHA}
 
    Routes (GET, https://api.github.com):
@@ -73,6 +87,9 @@
                                                 PR #1's head (any sha spelling)
      …/commits/<sha>/check-runs                 the fixture, for PR #1's head
      …/check-runs/<id>/annotations              the fixture, for its run id
+     …/actions/workflows/rights.yml/runs?…      extra.auditRuns / extra.auditFailures (the
+                                                two fixed shapes; default no runs)
+     …/commits?sha=main&per_page=5              extra.mainCommits, else []
      …/commits?path=<p>                         extra.repoCommits[p], else [] (GitHub's
                                                 answer for a path with no history)
      /repos/HippoCampusRobotics/<r>/commits     (U4) extra.orgCommits, else the exact
@@ -97,6 +114,7 @@
   const REPO = '/repos/desert-mango/hippocampus-docs';
   const ORG_COMMITS = /^\/repos\/HippoCampusRobotics\/([A-Za-z0-9._-]+)\/commits$/;
   const MAIN_SHA = `c0ffee${'0'.repeat(34)}`;
+  const AUDIT_WORKFLOW = 'rights.yml';
 
   function answer(status, body) {
     const text = typeof body === 'string' ? body : JSON.stringify(body === undefined ? null : body);
@@ -226,6 +244,7 @@
         return answer(200, { status: 'ahead', merge_base_commit: { sha: x.compare[xHead(n[2])] } });
       }
       n = /^\/commits\/([0-9a-f]{7,40})\/check-runs$/.exec(rest);
+      if (n && own(x.auditChecks, n[1])) return answer(200, x.auditChecks[n[1]]);
       if (n && xHead(n[1])) {
         return own(x.checks, xHead(n[1])) ? answer(200, x.checks[xHead(n[1])]) : notFound();
       }
@@ -247,10 +266,22 @@
       if (m) return isHead(f, m[2]) ? fixture('compare-75f09dd...d0bdc64.json') : notFound();
       m = /^\/commits\/([0-9a-f]{7,40})\/check-runs$/.exec(rest);
       if (m) return isHead(f, m[1]) ? fixture('check-runs-d0bdc64.json') : notFound();
+      // the rights audit: the three fixed query shapes only (anything else falls through to 404)
+      if (rest === `/actions/workflows/${AUDIT_WORKFLOW}/runs` && sameQuery(q, { branch: 'main', per_page: '10' })) {
+        return answer(200, own(x, 'auditRuns') ? x.auditRuns : { total_count: 0, workflow_runs: [] });
+      }
+      if (rest === `/actions/workflows/${AUDIT_WORKFLOW}/runs`
+        && sameQuery(q, { branch: 'main', status: 'failure', per_page: '5' })) {
+        return answer(200, own(x, 'auditFailures') ? x.auditFailures : { total_count: 0, workflow_runs: [] });
+      }
+      if (rest === '/commits' && sameQuery(q, { sha: 'main', per_page: '5' })) {
+        return answer(200, own(x, 'mainCommits') ? x.mainCommits : []);
+      }
       if (rest === '/commits' && typeof q.path === 'string') {
         return own(x.repoCommits, q.path) ? pagedOf(x.repoCommits[q.path], q) : answer(200, []);
       }
       m = /^\/check-runs\/([0-9]+)\/annotations$/.exec(rest);
+      if (m && own(x.annotations, m[1])) return pagedOf(x.annotations[m[1]], q);
       if (m) {
         const hit = (f.index.requests || []).find((r) => r.path === `${REPO}${rest}`);
         return hit ? fixture(hit.body) : notFound();

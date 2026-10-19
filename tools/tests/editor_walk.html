@@ -47,6 +47,24 @@
                      commits, "People committing this year", and the popover
                      of its first row opened (counts, projects, recent
                      commits); on /about: the GitHub strips on the cards.
+    rights-can       (per-project rights) Editor OFF, a member (Write) with
+                     commits in the project's lab repos, on a project page
+                     (default /projects/core-stack, login NBauschmann): the
+                     aside's "Your edit rights" box, "Edit this project"
+    rights-cannot    the same page for the fixtures' user (kyle-nelson-berkeley,
+                     no commits there): the box with "Propose a change"
+    rights-changes   Editor on at the project page (login NBauschmann), the
+                     tray's Changes tab: the rights sentence under its header
+    tray-review-rights  Editor on, the Proposals tab with one failed rights
+                     audit run (3 days old, on the status=failure read): the
+                     breach line above "Open proposals", and PR #1's card open
+                     with its "Who can publish" line
+    tray-review-merge   Editor on (login NBauschmann), a synthetic proposal #2
+                     that changes core-stack's story page only: its card open
+                     with "Who can publish" (the project's contributors) and
+                     the Merge button an Editor with rights gets
+  &login=<GitHub login> overrides the fake session's login for any step (the
+  header still shows the fixtures' user: only the rights read the login).
 
   The synthetic proposals (U7) are built here from the page's own Markdown
   with HCCore.splitBlocks and handed to the fake GitHub as `extra`; PR #1
@@ -97,11 +115,19 @@
     return;
   }
   const STEPS = ['on', 'select', 'edit', 'insert', 'inserted', 'view', 'tray-proposals', 'tray-media', 'tray-guide', 'phone',
-    'overlay-inline', 'overlay-side', 'two-prs', 'members'];
+    'overlay-inline', 'overlay-side', 'two-prs', 'members',
+    'rights-can', 'rights-cannot', 'rights-changes', 'tray-review-rights', 'tray-review-merge'];
+  // the rights steps' project page and member with commits there (data/graph/contributors.json)
+  const RIGHTS_PAGE = '/projects/core-stack';
+  const RIGHTS_FILE = 'content/projects/core-stack.md';
+  const CONTRIBUTOR = 'NBauschmann';
+  const PROJECT_STEPS = ['rights-can', 'rights-cannot', 'rights-changes', 'tray-review-merge'];
+  const CONTRIBUTOR_STEPS = ['rights-can', 'rights-changes', 'tray-review-merge'];
   const OVERLAY_STEPS = ['overlay-inline', 'overlay-side', 'two-prs'];
   const params = new URLSearchParams(location.search);
   const step = params.get('step') || 'on';
-  const page = params.get('page') || '/setup/hippocampus-bringup/fcu-firmware';
+  const page = params.get('page') || (PROJECT_STEPS.indexOf(step) >= 0 ? RIGHTS_PAGE : '/setup/hippocampus-bringup/fcu-firmware');
+  const loginParam = params.get('login');
   const LIMIT_MS = 20000;
   const SETTLE_MS = 900;
 
@@ -109,6 +135,7 @@
   const fail = (why) => { mark(`${step}:failed`); body.setAttribute('data-walk-why', String(why).slice(0, 300)); };
   if (STEPS.indexOf(step) < 0) { fail(`unknown step ${step}`); return; }
   if (!/^\/[A-Za-z0-9/_-]*$/.test(page)) { fail('page must be a site route like /setup/x/y'); return; }
+  if (loginParam !== null && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(loginParam)) { fail('login must be a GitHub login'); return; }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function until(pred, what) {
@@ -199,6 +226,34 @@
       commit: { author: { name: 'Kyle Nelson', date: '2026-08-28T12:00:00Z' }, message: 'walk: the conversion commit (synthetic)' },
       author: { login: 'kyle-nelson-berkeley' } }] };
     return { orgCommits, repoCommits };
+  }
+
+  /* The rights steps' fake GitHub: one failed rights-audit run 3 days ago, on the
+     status=failure read only (tray-review-rights); a synthetic proposal #2 that
+     changes core-stack's story page only, by the contributor, with a green
+     check (tray-review-merge). */
+  async function rightsExtra() {
+    if (step === 'tray-review-rights') {
+      return { auditFailures: { total_count: 1, workflow_runs: [{ id: 9001, status: 'completed', conclusion: 'failure',
+        head_sha: 'b'.repeat(40), created_at: new Date(Date.now() - 3 * 864e5).toISOString(),
+        html_url: 'https://github.com/desert-mango/hippocampus-docs/actions/runs/9001' }] } };
+    }
+    if (step !== 'tray-review-merge') return undefined;
+    const pull1 = JSON.parse(await readText('fixtures/github-data/pull-1.json'));
+    const text = await readText(`../../${RIGHTS_FILE}`);
+    const head = `e2${'0'.repeat(38)}`;
+    const pull = Object.assign({}, pull1, { number: 2, title: 'Core stack: a clearer first paragraph',
+      created_at: new Date(Date.now() - 2 * 3600e3).toISOString(), user: Object.assign({}, pull1.user, { login: CONTRIBUTOR }),
+      head: Object.assign({}, pull1.head, { sha: head, ref: `cms/${CONTRIBUTOR.toLowerCase()}/core-stack-intro` }) });
+    return {
+      pulls: [pull],
+      files: { 2: [{ filename: RIGHTS_FILE, status: 'modified', additions: 1, deletions: 0, changes: 1, patch: '@@ -1 +1,2 @@' }] },
+      contents: { [head]: { [RIGHTS_FILE]: `${text}\nA contributor's added sentence.\n` } },
+      compare: { [head]: window.HCFakeGitHub.MAIN_SHA },
+      checks: { [head]: { total_count: 1, check_runs: [{ id: 4242, name: 'check', status: 'completed', conclusion: 'success',
+        head_sha: head, app: { slug: 'github-actions' },
+        html_url: 'https://github.com/desert-mango/hippocampus-docs/actions/runs/4242' }] } },
+    };
   }
 
   const fakeFor = (extra) => window.HCFakeGitHub.createFakeGitHub({
@@ -407,6 +462,47 @@
     box.closest('.hc-authors').scrollIntoView({ block: 'start', behavior: 'instant' });
   };
 
+  // per-project rights: Editor OFF, the project aside's box
+  async function rightsBox(label) {
+    await until(() => $('[data-editor-switch]') && !$('[data-editor-switch]').disabled, 'the role read (the switch enabled)');
+    const box = await until(() => $('.aside-box .hc-rights'), 'the "Your edit rights" box');
+    await until(() => { const b = box.querySelector('button[data-action="rights-edit"]'); return b && b.textContent === label; },
+      `the "${label}" button`);
+    // desktop: the box sits at the top of the aside, beside the title; phones: the aside is below the text
+    SW.scrollTo(0, 0);
+    if (box.getBoundingClientRect().bottom > SW.innerHeight) box.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }
+  RUN['rights-can'] = () => rightsBox('Edit this project');
+  RUN['rights-cannot'] = () => rightsBox('Propose a change');
+  RUN['rights-changes'] = async () => {
+    await editorOn();
+    await openTray('changes');
+    await until(() => { const l = $('#hc-tray .hc-rights-line'); return l && !l.hidden && l.textContent.trim(); },
+      'the rights line under the Changes header');
+  };
+  RUN['tray-review-rights'] = async () => {
+    await editorOn();
+    await openTray('proposals');
+    await until(() => $('#hc-tray .hc-audit-line.is-breach'), 'the breach line');
+    const title = await until(() => $('#hc-tray article.hc-card[data-pr="1"] a.cms-title'), 'proposal #1\'s card');
+    title.click();
+    await until(() => $('#hc-tray article.hc-card.is-open[data-pr="1"] .hc-who-publishes'), 'proposal #1\'s Who can publish line');
+    await until(() => $('#hc-tray .hc-audit-line.is-breach'), 'the breach line, after the redraw');
+    $('#hc-tray .hc-audit').scrollIntoView({ block: 'start', behavior: 'instant' });
+  };
+  RUN['tray-review-merge'] = async () => {
+    await editorOn();
+    await openTray('proposals');
+    const title = await until(() => $('#hc-tray article.hc-card[data-pr="2"] a.cms-title'), 'proposal #2\'s card');
+    title.click();
+    const card = await until(() => {
+      const c = $('#hc-tray article.hc-card.is-open[data-pr="2"]');
+      return c && c.querySelector('.hc-who-publishes') && c.querySelector('button[data-action="merge"]') ? c : null;
+    }, 'proposal #2\'s card with Who can publish and Merge');
+    card.scrollIntoView({ block: 'start', behavior: 'instant' });
+    card.querySelector('.cms-actions .cms-action-row').scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  };
+
   site.addEventListener('load', async () => {
     try {
       SW = site.contentWindow;
@@ -418,7 +514,11 @@
       });
       await until(() => SW.HCApp && SD.querySelector('#content h1'), 'the site\'s page');
       const overlay = OVERLAY_STEPS.indexOf(step) >= 0;
-      const fake = fakeFor(overlay ? await synthetic() : (step === 'members' ? await membersExtra() : undefined));
+      let extra;
+      if (overlay) extra = await synthetic();
+      else if (step === 'members') extra = await membersExtra();
+      else extra = await rightsExtra();
+      const fake = fakeFor(extra);
       // the View settings are this browser's: the walk sets them for its step (side by side only there)
       try {
         if (step === 'overlay-side') {
@@ -426,8 +526,11 @@
         } else if (overlay) SW.localStorage.removeItem('hc-editor-view');
       } catch (e) { /* the defaults */ }
       const user = JSON.parse(await readText('fixtures/github-data/user.json'));
+      let login = String(user.login);
+      if (loginParam !== null) login = loginParam;
+      else if (CONTRIBUTOR_STEPS.indexOf(step) >= 0) login = CONTRIBUTOR;
       const started = await SW.HCApp.loadEditor({ fetch: fake.fetch,
-        session: { token: 'walk-fake-not-a-token', login: String(user.login), expiresAt: null } });
+        session: { token: 'walk-fake-not-a-token', login, expiresAt: null } });
       if (started !== true) throw new Error('HCApp.loadEditor did not start the editor');
       await RUN[step]();
       await sleep(SETTLE_MS);

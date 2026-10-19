@@ -291,7 +291,7 @@ function openSite(opts) {
   for (const f of ['cms-core.js', 'lab.js', 'editor.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), win, { filename: f });
   }
-  const session = o.noSession ? null : C.makeSession(TOKEN, null, 'kyle-nelson-berkeley', NOW);
+  const session = o.noSession ? null : C.makeSession(TOKEN, null, o.login || 'kyle-nelson-berkeley', NOW);
   const started = win.HCEditor.start(Object.assign({ session }, o.start));
   const site = {
     win, doc, content, calls, dataReads, storage, local, observers, started, listeners,
@@ -342,6 +342,27 @@ function openSite(opts) {
       await win.HCLab.openPerson(null, { login });
       await settle();
       return doc.body.querySelector('.hc-person-pop');
+    },
+    // a project page's aside, as app.js's viewProjectDetail draws it (the box marked
+    // project-rights); the observer on #content hears the repaint, as in the browser
+    async project(id) {
+      content.replaceChildren();
+      const aside = doc.createElement('aside');
+      aside.className = 'detail-aside';
+      const box = doc.createElement('div');
+      box.className = 'aside-box';
+      box.setAttribute('data-hc-surface', 'project-rights');
+      box.setAttribute('data-hc-project', id);
+      const repos = doc.createElement('div');
+      const h3 = doc.createElement('h3');
+      h3.textContent = 'Repositories';
+      repos.appendChild(h3);
+      box.appendChild(repos);
+      aside.appendChild(box);
+      content.appendChild(aside);
+      observers.forEach((ob) => ob.fire());
+      await settle();
+      return box;
     },
     card: (name) => content.querySelectorAll('.person-card').find((c) => c.querySelector('.person-name').textContent === name),
   };
@@ -862,4 +883,94 @@ test('a session login that is not a GitHub login: no cache marker, and the cache
     assert.ok(site.orgCalls().length > before, `no cached answer is served (${JSON.stringify(bad)})`);
     assert.ok(site.content.querySelector('.hc-m-people'), 'and the read is drawn');
   }
+});
+
+// ------------------------------------------------- per-project edit rights (D3a)
+/* The project aside's "Your edit rights" box: members only (push+), Editor
+   off, from the SERVED data/graph/contributors.json. NBauschmann has commits
+   in core-stack's lab repos; kyle-nelson-berkeley (the fixtures' user) has
+   none anywhere. */
+const RIGHTS_PROJECT = 'core-stack';
+const rightsBox = (box) => box.querySelector('.hc-rights');
+const expectedRight = (key, login, id) => C.rightsText(C.projectRight({ key, canPush: key !== 'read' }, login, id,
+  readJSON('data/graph/contributors.json')));
+const buttonsOf = (el) => el.querySelectorAll('button').map((b) => b.textContent);
+const click = async (el) => { for (const fn of el.listeners.click || []) fn({ type: 'click', target: el, preventDefault() {} }); await settle(); };
+
+test('project page, a push member with commits: "Your edit rights", the sentence and "Edit this project", first in the box', async () => {
+  const site = await member({ login: 'NBauschmann' });
+  const box = await site.project(RIGHTS_PROJECT);
+  const r = rightsBox(box);
+  assert.ok(r, 'the box is drawn');
+  assert.ok(r.hasAttribute('data-hc-members'), 'a members node');
+  assert.equal(box.firstChild, r, 'at the top of the aside box');
+  assert.equal(r.querySelector('.hc-rights-label').textContent, 'Your edit rights');
+  const text = expectedRight('push', 'NBauschmann', RIGHTS_PROJECT);
+  assert.match(text, /^You can edit this project: you have commits in \d+ of its \d+ lab repos \(/);
+  assert.equal(r.querySelector('.hc-rights-text').textContent, text);
+  assert.deepEqual(buttonsOf(r), ['Edit this project']);
+  assert.deepEqual(site.orgCalls(), [], 'the box reads no GitHub: only the served data');
+  assert.ok(site.dataReads.includes('data/graph/contributors.json'));
+  assertNoHostileElement(site.doc);
+});
+
+test('project page, a push member without commits: the sentence and "Propose a change"', async () => {
+  const site = await member();
+  const r = rightsBox(await site.project(RIGHTS_PROJECT));
+  assert.ok(r);
+  const text = expectedRight('push', 'kyle-nelson-berkeley', RIGHTS_PROJECT);
+  assert.match(text, /^You have no commits in this project's lab repos yet/);
+  assert.equal(r.querySelector('.hc-rights-text').textContent, text);
+  assert.deepEqual(buttonsOf(r), ['Propose a change']);
+});
+
+test('project page, a Maintainer: "You can edit every page as a Maintainer." and "Edit this project"', async () => {
+  const site = await member({ variant: 'maintain' });
+  const r = rightsBox(await site.project(RIGHTS_PROJECT));
+  assert.equal(r.querySelector('.hc-rights-text').textContent, 'You can edit every page as a Maintainer.');
+  assert.deepEqual(buttonsOf(r), ['Edit this project']);
+});
+
+test('project page: no box for a guest or a read-only role, and none under Editor on', async () => {
+  const guest = await member({ noSession: true });
+  assert.equal(rightsBox(await guest.project(RIGHTS_PROJECT)), null, 'a guest: nothing');
+  const reader = await member({ variant: 'readonly', login: 'NBauschmann' });
+  assert.equal(rightsBox(await reader.project(RIGHTS_PROJECT)), null, 'read-only: nothing (membersOn stays push+)');
+  assert.equal(reader.members().length, 0);
+  const site = await member({ login: 'NBauschmann' });
+  site.doc.body.classList.add('hc-editor-on');
+  const box = await site.project(RIGHTS_PROJECT);
+  assert.equal(rightsBox(box), null, 'Editor on: nothing');
+  site.doc.body.classList.remove('hc-editor-on');
+  site.observers.forEach((ob) => ob.fire());
+  await settle();
+  assert.ok(rightsBox(box), 'Editor off again: the next sweep draws it');
+  site.observers.forEach((ob) => ob.fire());
+  await settle();
+  assert.equal(box.querySelectorAll('.hc-rights').length, 1, 'once');
+});
+
+test('project page: sign-out removes the box', async () => {
+  const site = await member({ login: 'NBauschmann' });
+  const box = await site.project(RIGHTS_PROJECT);
+  assert.ok(rightsBox(box));
+  await click(site.doc.documentElement.querySelectorAll('[data-action="sign-out"]')[0]);
+  assert.equal(rightsBox(box), null);
+  assert.equal(site.members().length, 0);
+});
+
+test('project page: the box\'s button turns Editor mode on at this page', async () => {
+  const site = await member({ login: 'NBauschmann', hash: `#/projects/${RIGHTS_PROJECT}` });
+  const r = rightsBox(await site.project(RIGHTS_PROJECT));
+  const btn = r.querySelectorAll('button')[0];
+  assert.equal(btn.getAttribute('data-action'), 'rights-edit');
+  await click(btn);
+  assert.ok(site.doc.body.classList.contains('hc-editor-on'), 'Editor on');
+  const sw = site.doc.documentElement.querySelectorAll('[data-editor-switch]')[0];
+  assert.equal(sw.getAttribute('aria-checked'), 'true', 'the header switch says so');
+});
+
+test('js/app.js marks the project aside box as the project-rights surface, the id escaped', () => {
+  const app = readRepo('js/app.js');
+  assert.match(app, /<aside class="detail-aside"><div class="aside-box" data-hc-surface="project-rights" data-hc-project="\$\{esc\(p\.id\)\}">/);
 });
