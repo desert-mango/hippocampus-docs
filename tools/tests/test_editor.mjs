@@ -2506,18 +2506,20 @@ test('new project: exactly two files — the registry entry with the six keys, a
   assert.deepEqual(Object.keys(out.files).sort(), ['content/projects/sonar-rig.md', 'data/projects.json', 'data/projects/sonar-rig.json']);
   assert.equal(out.files['content/projects/sonar-rig.md'], '## What it is\n\nA rig.\n');
   const doc = JSON.parse(out.files['data/projects.json']);
-  assert.deepEqual(doc.projects.at(-1), { id: 'sonar-rig', owners: [] }, 'the index keeps only id and owners');
-  const entry = Object.assign({ id: 'sonar-rig', owners: [] }, JSON.parse(out.files['data/projects/sonar-rig.json']));
-  assert.deepEqual(Object.keys(entry), ['id', 'owners', 'name', 'status', 'tagline', 'file', 'repos']);
-  // (the six keys of the name, plus owners since 2026-10-14: a new project starts with none; an admin names them)
-  assert.deepEqual(entry.owners, [], 'a new project starts with no owners');
+  assert.deepEqual(doc.projects.at(-1), { id: 'sonar-rig', add: [], remove: [] }, 'the index keeps only id, add and remove');
+  const entry = Object.assign({ id: 'sonar-rig', add: [], remove: [] }, JSON.parse(out.files['data/projects/sonar-rig.json']));
+  assert.deepEqual(Object.keys(entry), ['id', 'add', 'remove', 'name', 'status', 'tagline', 'file', 'repos']);
+  // (the six keys of the name, plus add and remove since 2026-10-19: a new project starts with no one added;
+  // commits give access once the daily refresh reads them)
+  assert.deepEqual([entry.add, entry.remove], [[], []], 'a new project starts with empty add and remove lists');
+  assert.ok(!('owners' in doc.projects.at(-1)), 'the old owners key is gone');
   assert.deepEqual(entry.repos, [
     { name: 'sonar_rig', url: 'https://github.com/HippoCampusRobotics/sonar_rig' },
     { name: 'sonar-rig-cad', url: 'https://github.com/HippoCampusRobotics/sonar-rig-cad' }]);
   assert.equal(entry.file, 'content/projects/sonar-rig.md');
   // the only change to the index is the added entry
   const before = JSON.parse(text);
-  before.projects.push({ id: 'sonar-rig', owners: [] });
+  before.projects.push({ id: 'sonar-rig', add: [], remove: [] });
   assert.equal(out.files['data/projects.json'], C.formatLike(text, before));
   assert.equal(C.registryDraftProblem('data/projects.json', text, out.files['data/projects.json']), null);
   const listed = REGS.projects.projects[0].repos.find((r) => !r.external).name;
@@ -2965,7 +2967,7 @@ test('js/editor.js New project: a form -> one draft of two files -> Propose send
   const d = draftsOf(page).get('new/project');
   // three files since 2026-10-14: the index entry, the project's own facts file, its page
   assert.deepEqual(Object.keys(d.files).sort(), ['content/projects/sonar-rig.md', 'data/projects.json', 'data/projects/sonar-rig.json']);
-  assert.deepEqual(JSON.parse(d.files['data/projects.json']).projects.at(-1), { id: 'sonar-rig', owners: [] });
+  assert.deepEqual(JSON.parse(d.files['data/projects.json']).projects.at(-1), { id: 'sonar-rig', add: [], remove: [] });
   assert.equal(JSON.parse(d.files['data/projects/sonar-rig.json']).name, 'Sonar rig');
   assert.equal(d.route, '/projects/sonar-rig');
   assert.equal(rawEditor(page).value, '## What it is\n\nA rig.\n', 'the story opens in the editor');

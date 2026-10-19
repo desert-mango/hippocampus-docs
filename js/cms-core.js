@@ -1328,7 +1328,7 @@
         if (res && res.ok === true && typeof res.text === 'string') regs[key] = JSON.parse(res.text);
       } catch (e) { /* a registry that cannot be read maps no page */ }
     }));
-    // the changed projects' own facts at the head, for their names (the index holds only ids and owners)
+    // the changed projects' own facts at the head, for their names (the index holds only ids and the add/remove lists)
     const ids = new Set(names.map((n) => (/^content\/projects\/([a-z0-9][a-z0-9-]*)\.md$/.exec(n) || PROJECT_FACTS_FILE_RE.exec(n) || [])[1])
       .filter(Boolean));
     if (regs.projects && Array.isArray(regs.projects.projects) && ids.size) {
@@ -1365,7 +1365,9 @@
   const projectFactsFile = (id) => `data/projects/${id}.json`;
   const isRawRegistry = (f) => RAW_REGISTRIES.indexOf(f) >= 0 || PROJECT_FACTS_FILE_RE.test(String(f));
   /* The index merged with each project's facts (factsList[i] for index entry i; js/source.js's
-     HC.fetchProjects does the same): an entry keeps the index's id and owners, then the facts. */
+     HC.fetchProjects does the same): an entry keeps the index's id, add and remove, then the facts (a facts
+     file can never set those, nor the old `owners`). */
+  const PROJECT_INDEX_KEYS = Object.freeze(['id', 'add', 'remove']);
   function mergeProjects(index, factsList) {
     if (!index || typeof index !== 'object' || !Array.isArray(index.projects)) return index;
     const facts = listOf(factsList);
@@ -1373,9 +1375,8 @@
       if (!e || typeof e !== 'object') return e;
       const f = facts[i] && typeof facts[i] === 'object' && !Array.isArray(facts[i]) ? facts[i] : {};
       const out = {};
-      if ('id' in e) out.id = e.id;
-      if ('owners' in e) out.owners = e.owners;
-      for (const k of Object.keys(f)) if (k !== 'id' && k !== 'owners') out[k] = f[k];
+      for (const k of PROJECT_INDEX_KEYS) if (k in e) out[k] = e[k];
+      for (const k of Object.keys(f)) if (PROJECT_INDEX_KEYS.indexOf(k) < 0 && k !== 'owners') out[k] = f[k];
       return Object.assign(out, e);
     }) });
   }
@@ -1768,8 +1769,9 @@
   }
 
   /* form = {id, name, status, tagline, repos (one name per line), story}.
-     -> {problem, id, files}: files = exactly data/projects.json (the index entry {id, owners: []} appended:
-     a new project needs an admin's approval, who also names its owners), data/projects/<id>.json (its facts:
+     -> {problem, id, files}: files = exactly data/projects.json (the index entry {id, add: [], remove: []}
+     appended: a new project needs an admin's approval; its editors then come from commits and the admin's
+     add/remove lists), data/projects/<id>.json (its facts:
      name, status, tagline, file, repos; 2026-10-14) and the story at content/projects/<id>.md. A repository
      already in a project (merged: the projects with their facts, HC.fetchProjects; else the index's own
      entries) or in the exclusions is refused: check.py wants each org repo in exactly one. */
@@ -1810,8 +1812,9 @@
       return fail(`the repository '${taken}' is already listed in ${owner.get(taken)} — each repository belongs to exactly one project`);
     }
     const file = `content/projects/${id}.md`;
-    // owners: [] (Kyle, 2026-10-14): a new project starts admin-owned; an admin names its owners
-    reg.doc.projects.push({ id, owners: [] });
+    // add/remove (Kyle, 2026-10-19): a new project starts with no one added or removed; commits in its
+    // repos give edit access after the daily refresh, and an admin can add or remove people
+    reg.doc.projects.push({ id, add: [], remove: [] });
     const facts = { name, status, tagline, file, repos: names.map((n) => ({ name: n, url: `${ORG_WEB}/${n}` })) };
     const story = String(typeof f.story === 'string' ? f.story : '').replace(/\s+$/, '');
     return { problem: null, id, files: { 'data/projects.json': formatLike(projectsText, reg.doc),
