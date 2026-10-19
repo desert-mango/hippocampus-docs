@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # Author: Kyle Nelson
 # Project: https://hippocampus-docs.vercel.app/#/projects/docs-and-site
-# Last substantive modification: 21 September 2026
+# Last substantive modification: 19 October 2026
 # Affiliation: TUHH HippoCampus Robotics
-# Purpose: Regenerate the derived data (wiki graph, site search shard, contributors) in one run.
+# Purpose: Regenerate the derived data (wiki graph, site search shard, contributors, edit access, CODEOWNERS) in one run.
 """Regenerate every derived file, so nobody needs a terminal to keep them fresh.
 
     python3 tools/derive.py                                  # graph + site shard + access

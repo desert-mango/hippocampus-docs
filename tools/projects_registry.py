@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # Author: Kyle Nelson
 # Project: https://hippocampus-docs.vercel.app/#/projects/docs-and-site
-# Last substantive modification: 14 October 2026
+# Last substantive modification: 19 October 2026
 # Affiliation: TUHH HippoCampus Robotics
-# Purpose: Load the project registry: the shared index (ids, order, owners) merged with each project's facts file.
+# Purpose: Load the project registry: the shared index (ids, order, add and remove lists) merged with each project's facts file.
 """The project registry, read the one way every Python reader reads it.
 
 Since 2026-10-14 a project lives in two places:

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # Author: Kyle Nelson
 # Project: https://hippocampus-docs.vercel.app/#/projects/docs-and-site
-# Last substantive modification: 14 October 2026
+# Last substantive modification: 19 October 2026
 # Affiliation: TUHH HippoCampus Robotics
-# Purpose: Write .github/CODEOWNERS from the project owners in data/projects.json: who may approve which files.
+# Purpose: Write .github/CODEOWNERS from data/graph/edit-access.json: who may approve which files.
 """Generate .github/CODEOWNERS from data/graph/edit-access.json.
 
 Who may approve a change, by path:

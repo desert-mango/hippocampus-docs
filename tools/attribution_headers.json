@@ -212,28 +212,28 @@
     "tools/build_codeowners.py": {
       "classification": "included",
       "evidence": {
-        "baseline_sha256": "06e0ba03911eee726e5909c8d42627de861c59b09cccbda1fdaa6294a8f73721",
+        "baseline_sha256": "705218a0bb449b31b0109f1e69913e12b24fa4be03d44aba6bf0e6612157a98e",
         "commit": "new-in-this-change"
       },
       "header": {
         "affiliation": "TUHH HippoCampus Robotics",
         "author": "Kyle Nelson",
-        "last_substantive_modification": "14 October 2026",
+        "last_substantive_modification": "19 October 2026",
         "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
-        "purpose": "Write .github/CODEOWNERS from the project owners in data/projects.json: who may approve which files."
+        "purpose": "Write .github/CODEOWNERS from data/graph/edit-access.json: who may approve which files."
       },
       "reason": "First-party site tool written for the editor redesign (access-level approval, Kyle's 2026-10-14 feedback); the baseline is the file as introduced."
     },
     "tools/build_contributors.py": {
       "classification": "included",
       "evidence": {
-        "baseline_sha256": "b8b84b07292950f70defd5900e1fdb5bff84f94c25d12b3d638373adc1409c2f",
+        "baseline_sha256": "235f1ad0e04478c4f793702c7c2c3116afd436cf2f7971a548004112887940e6",
         "commit": "524acb16d8cc4d083396f22eeb3eefe369108a5c"
       },
       "header": {
         "affiliation": "TUHH HippoCampus Robotics",
         "author": "Kyle Nelson",
-        "last_substantive_modification": "3 September 2026",
+        "last_substantive_modification": "19 October 2026",
         "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
         "purpose": "Project public GitHub contribution counts into privacy-filtered project summaries."
       },
@@ -302,13 +302,13 @@
     "tools/check.py": {
       "classification": "included",
       "evidence": {
-        "baseline_sha256": "042ca53947fe80d19de195e6f998f96544119df601c1cc928d1671791e5eb46f",
+        "baseline_sha256": "2e9be42931cfdb2fa29002c0a3c96271a6d73cd75ecf100ee5a103e712af61d9",
         "commit": "new-in-this-change"
       },
       "header": {
         "affiliation": "TUHH HippoCampus Robotics",
         "author": "Kyle Nelson",
-        "last_substantive_modification": "21 September 2026",
+        "last_substantive_modification": "19 October 2026",
         "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
         "purpose": "Validate site content and dispatch the deterministic attribution-header check."
       },
@@ -346,15 +346,15 @@
     "tools/derive.py": {
       "classification": "included",
       "evidence": {
-        "baseline_sha256": "b5d9c928deef2bef0d1a72ba5db58db92ad7689933fdb3db7e994ceb0563f923",
+        "baseline_sha256": "af1a0043e5249a1e04b81aa96e91f9926647adf73c3f7fc36f43924898905f24",
         "commit": "e2d2ab1afb2cfb0b2db95ba188dbd892e4f73b16"
       },
       "header": {
         "affiliation": "TUHH HippoCampus Robotics",
         "author": "Kyle Nelson",
-        "last_substantive_modification": "21 September 2026",
+        "last_substantive_modification": "19 October 2026",
         "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
-        "purpose": "Regenerate the derived data (wiki graph, site search shard, contributors) in one run."
+        "purpose": "Regenerate the derived data (wiki graph, site search shard, contributors, edit access, CODEOWNERS) in one run."
       },
       "reason": "First-party site, tool, or test implementation verified from source history and provenance."
     },
@@ -406,15 +406,15 @@
     "tools/projects_registry.py": {
       "classification": "included",
       "evidence": {
-        "baseline_sha256": "4a45564472bc2095331ef108cf42dca567d5a38a01ec998f1ade9c6a773e2ccc",
+        "baseline_sha256": "1f40301afd1e66e2541f0937aa88bb72f3c130b56668a9c3dd14806348528f02",
         "commit": "new-in-this-change"
       },
       "header": {
         "affiliation": "TUHH HippoCampus Robotics",
         "author": "Kyle Nelson",
-        "last_substantive_modification": "14 October 2026",
+        "last_substantive_modification": "19 October 2026",
         "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
-        "purpose": "Load the project registry: the shared index (ids, order, owners) merged with each project's facts file."
+        "purpose": "Load the project registry: the shared index (ids, order, add and remove lists) merged with each project's facts file."
       },
       "reason": "First-party site tool written for the editor redesign (per-project facts files, Kyle's 2026-10-14 feedback); the baseline is the file as introduced."
     },
@@ -525,13 +525,13 @@
     "tools/tests/test_build_contributors.py": {
       "classification": "included",
       "evidence": {
-        "baseline_sha256": "e9a9b680cd84f7e0c790963819ef5c54dae44557f89dc9e0c3043b19dd835399",
+        "baseline_sha256": "eba9beceb127254b723dd105d48aa180077777b2691b4bc07ac8feefecedfede",
         "commit": "524acb16d8cc4d083396f22eeb3eefe369108a5c"
       },
       "header": {
         "affiliation": "TUHH HippoCampus Robotics",
         "author": "Kyle Nelson",
-        "last_substantive_modification": "3 September 2026",
+        "last_substantive_modification": "19 October 2026",
         "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
         "purpose": "Test contributor aggregation, privacy filtering, roster matching, and input failures."
       },
@@ -615,13 +615,13 @@
     "tools/tests/test_check_graph.py": {
       "classification": "included",
       "evidence": {
-        "baseline_sha256": "30beff58712377ba9d3bf5cfb5a66128a4078d6c5e6d9ec2cbc031c68a7085f9",
+        "baseline_sha256": "a1f418b77f1b2dd0ac37a090bc0c6075046195e64eaf28d8793353987c0f3d2f",
         "commit": "new-in-this-change"
       },
       "header": {
         "affiliation": "TUHH HippoCampus Robotics",
         "author": "Kyle Nelson",
-        "last_substantive_modification": "21 September 2026",
+        "last_substantive_modification": "19 October 2026",
         "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
         "purpose": "Test graph parity and contributor validation in the site quality gate."
       },
@@ -630,15 +630,15 @@
     "tools/tests/test_check_projects.py": {
       "classification": "included",
       "evidence": {
-        "baseline_sha256": "0a286be0782e559e5a22506b57462748b234b424f6f4d9043b30f76c16efb922",
+        "baseline_sha256": "5e5e376e23253456a88f7f1a98e00aca0154eb34e0394b865a40667268bf4678",
         "commit": "new-in-this-change"
       },
       "header": {
         "affiliation": "TUHH HippoCampus Robotics",
         "author": "Kyle Nelson",
-        "last_substantive_modification": "14 October 2026",
+        "last_substantive_modification": "19 October 2026",
         "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
-        "purpose": "Test the project registry rules in the site quality gate: owners and their shape."
+        "purpose": "Test the project registry rules in the site quality gate: the add and remove lists and their shape."
       },
       "reason": "First-party test written for the editor redesign (project owners, Kyle's 2026-10-14 feedback); the baseline is the file as introduced."
     },
@@ -690,13 +690,13 @@
     "tools/tests/test_derive.py": {
       "classification": "included",
       "evidence": {
-        "baseline_sha256": "366cc810ea4118135a87f1deb55398e948fa07b28a49eb0d158563eec42be9f5",
+        "baseline_sha256": "1b0cd9b1f04fa8cfabfe15f7120f29f5b7a3350c43308c019e915181f7fee2d7",
         "commit": "e2d2ab1afb2cfb0b2db95ba188dbd892e4f73b16"
       },
       "header": {
         "affiliation": "TUHH HippoCampus Robotics",
         "author": "Kyle Nelson",
-        "last_substantive_modification": "21 September 2026",
+        "last_substantive_modification": "19 October 2026",
         "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
         "purpose": "Test derived-data regeneration order, filters, failure pass-through, and CI annotations."
       },
@@ -1120,6 +1120,36 @@
         "purpose": "Test conversations on a suggested change: the comment and reply writes, the GraphQL door, thread mapping."
       },
       "reason": "First-party test written for the editor redesign (threads, plan-u5 U6); the baseline is the file as introduced."
+    },
+    "tools/build_edit_access.py": {
+      "classification": "included",
+      "evidence": {
+        "baseline_sha256": "52178a09208eaa841a0a6e7fce94522aac119794d6293541286a40e2872dc3e0",
+        "commit": "new-in-this-change"
+      },
+      "header": {
+        "affiliation": "TUHH HippoCampus Robotics",
+        "author": "Kyle Nelson",
+        "last_substantive_modification": "19 October 2026",
+        "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
+        "purpose": "Build data/graph/edit-access.json: who may edit each project, from commits and the admin's add and remove lists."
+      },
+      "reason": "First-party site, tool, or test implementation verified from source history and provenance."
+    },
+    "tools/tests/test_build_edit_access.py": {
+      "classification": "included",
+      "evidence": {
+        "baseline_sha256": "70c9cba9f50953273298341833510c2713fe3e1547db1cb7bff4edc8d04d403d",
+        "commit": "new-in-this-change"
+      },
+      "header": {
+        "affiliation": "TUHH HippoCampus Robotics",
+        "author": "Kyle Nelson",
+        "last_substantive_modification": "19 October 2026",
+        "project": "https://hippocampus-docs.vercel.app/#/projects/docs-and-site",
+        "purpose": "Test the edit-access rule (commits first, admin add and remove win) and its fail-safe writer."
+      },
+      "reason": "First-party site, tool, or test implementation verified from source history and provenance."
     }
   },
   "schema_version": 1

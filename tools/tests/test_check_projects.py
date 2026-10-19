@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # Author: Kyle Nelson
 # Project: https://hippocampus-docs.vercel.app/#/projects/docs-and-site
-# Last substantive modification: 14 October 2026
+# Last substantive modification: 19 October 2026
 # Affiliation: TUHH HippoCampus Robotics
-# Purpose: Test the project registry rules in the site quality gate: owners and their shape.
+# Purpose: Test the project registry rules in the site quality gate: the add and remove lists and their shape.
 """Unit tests for the projects half of the check gate (tools/check.py).
 
 Run from the repo root with plain python3 (no pytest, no network):
