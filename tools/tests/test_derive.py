@@ -316,6 +316,18 @@ class TestAccessSteps(DeriveCase):
         self.assertNotIn("build_github_data.py ", self.order())
         self.assertTrue(any(l.startswith("derive: build_codeowners.py FAILED") for l in self.lines), self.out)
 
+    def test_a_builders_note_lines_are_passed_through_after_its_ok_line(self):
+        # build_edit_access.py prints "  note: ..." for a project with no contributors entry yet
+        self.builder("build_edit_access.py",
+                     'print("  note: \'fresh\' has no entry in data/graph/contributors.json yet: its add list only")\n'
+                     'print("wrote data/graph/edit-access.json: 1 projects, 1 editor entries")\n')
+        self.assertEqual(self.run_derive(), 0)
+        i = self.lines.index("derive: build_edit_access.py ok")
+        self.assertEqual(self.lines[i + 1],
+                         "  note: 'fresh' has no entry in data/graph/contributors.json yet: its add list only")
+        self.assertEqual(self.lines[i + 2], "derive: build_codeowners.py ok")
+        self.assertNotIn("wrote data/graph/edit-access.json", self.out, "other chatter stays quiet")
+
     def test_they_run_on_the_committed_contributors_when_it_is_not_rebuilt(self):
         self.assertEqual(self.run_derive(), 0)
         self.assertNotIn("build_contributors.py ", self.order())
