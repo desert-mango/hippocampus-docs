@@ -128,14 +128,21 @@ function trustFor(prop, roles, access) {
 }
 
 /* Before the gate, access is not read yet. A record COULD be trusted when its login is not the author or a
-   committer and its role can approve somewhere (admin, maintain, write). Every key such a record approves
-   is a candidate: a superset of what the trusted decisions can approve, so "nothing to do" stays quiet
-   (no gate run) and nothing real is ever skipped. */
+   committer and its role can approve somewhere (admin, maintain, write). Going through the records in the
+   order HCCore.decisions uses (created_at, then id), a key such a record approves becomes a candidate, and
+   a later decline by an ADMIN (always trusted: admins may approve anywhere) takes it back out. This stays a
+   superset of what the trusted decisions can approve (a key they approve has a trusted approval newer than
+   every trusted decline, admins' included), so "nothing to do" runs no gate and nothing real is skipped. */
 function candidateKeys(prop, roles) {
   const could = (login) => login !== prop.author && !prop.committers.has(login)
     && ['admin', 'maintain', 'write'].includes(roles.get(login));
+  const ordered = prop.records.filter((r) => could(r.login))
+    .sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : (x.id || 0) - (y.id || 0)));
   const keys = new Set();
-  for (const r of prop.records) if (r.kind === 'approved' && could(r.login)) for (const k of r.keys) keys.add(k);
+  for (const r of ordered) {
+    if (r.kind === 'approved') for (const k of r.keys) keys.add(k);
+    else if (r.kind === 'declined' && roles.get(r.login) === 'admin') for (const k of r.keys) keys.delete(k);
+  }
   return keys;
 }
 

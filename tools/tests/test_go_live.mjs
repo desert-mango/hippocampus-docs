@@ -497,6 +497,30 @@ test('engine: an approval followed by a decline from someone who may not approve
     'writer-two is not an editor of the project, so its decline does not count');
 });
 
+test('engine: approvals all declined later by an admin run no gate; a newer approval after the decline still does', async () => {
+  const head = '# Title\n\nFirst para, fixed.\n\nSecond para.\n\nThird para.\n';
+  const [e] = await C.proposalEdits(P, BASE, head, BASE);
+  const t = (s) => ({ created_at: `2026-10-15T00:00:0${s}Z`, updated_at: `2026-10-15T00:00:0${s}Z` });
+  const world = (comments) => fakeWorld({ pulls: [pr(7, { files: [P], comments })],
+    texts: { [BASE1]: { [P]: BASE }, [HEAD1]: { [P]: head } }, main: { [P]: BASE }, roles: { 'writer-two': 'write' } });
+  const counting = () => { const g = async () => { g.n += 1; return { ok: true, finding: '' }; }; g.n = 0; return g; };
+  // an editor's and a writer's approvals, then an admin's decline: nothing can go live, so no gate at all
+  let w = world([rec(1, 'kyle-nelson-berkeley', `hc-approved ${e.key}`, t(1)), rec(2, 'writer-two', `hc-approved ${e.key}`, t(2)),
+    rec(3, 'desert-mango-robotics', `hc-declined ${e.key}`, t(3))]);
+  let gate = counting();
+  assert.deepEqual((await ENGINE.sweep({ api: w.api, repo: REPO, fs: w.fs, gate })).groups, []);
+  assert.equal(gate.n, 0, 'declined by an admin after every approval: no gate');
+  // a writer's decline is not enough to skip (it may not count): the gate runs, the editor's approval goes live
+  w = world([rec(1, 'kyle-nelson-berkeley', `hc-approved ${e.key}`, t(1)), rec(2, 'writer-two', `hc-declined ${e.key}`, t(2))]);
+  gate = counting();
+  assert.deepEqual((await ENGINE.sweep({ api: w.api, repo: REPO, fs: w.fs, gate })).groups.map((g) => g.pr), [7]);
+  assert.ok(gate.n >= 1);
+  // an approval newer than the admin's decline: the gate runs and it goes live
+  w = world([rec(1, 'desert-mango-robotics', `hc-declined ${e.key}`, t(1)), rec(2, 'kyle-nelson-berkeley', `hc-approved ${e.key}`, t(2))]);
+  gate = counting();
+  assert.deepEqual((await ENGINE.sweep({ api: w.api, repo: REPO, fs: w.fs, gate })).groups.map((g) => g.pr), [7]);
+});
+
 test('closeDone: reads main\'s edit-access.json for trust', async () => {
   const head = '# Title\n\nFirst para, fixed.\n\nSecond para.\n\nThird para.\n';
   const [e] = await C.proposalEdits(P, BASE, head, BASE);

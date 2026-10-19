@@ -5173,6 +5173,8 @@
     return p && typeof p.name === 'string' && p.name.trim() ? p.name.trim() : id;
   }
 
+  const ACCESS_ALREADY_TEXT = 'This change is already open as a proposal.';
+  const ACCESS_BUSY_TEXT = 'Another proposal is being sent — wait a moment.';
   /* One access proposal: main's data/projects.json at main's sha now, the one change, one new branch. */
   async function sendAccessProposal(o, ui) {
     const show = (text, ok) => {
@@ -5181,7 +5183,10 @@
       ui.result.classList.toggle('is-error', !ok);
     };
     const key = `${o.op}:${String(o.login).toLowerCase()}`;
-    if (proposing || ui.sent.has(key) || !state.client) return;   // each change once from this box: it is open now
+    if (!state.client) return;
+    // each change once from this box (it is open now), and one proposal at a time: say so, send nothing
+    if (ui.sent.has(key)) { show(ACCESS_ALREADY_TEXT, true); return; }
+    if (proposing) { show(ACCESS_BUSY_TEXT, true); return; }
     proposing = true;
     ui.buttons.forEach((b) => { b.disabled = true; });
     const gen = sessionGen.current();
