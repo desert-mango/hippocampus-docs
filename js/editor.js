@@ -5116,19 +5116,151 @@
     });
   }
 
+  // ---- a project page: edit access at the top of the aside box (edit access, Kyle, 2026-10-19)
+  /* Shown to ANY signed-in session with Editor off (read-only too: accessOn), not only to members. What
+     you can do on this project is HCCore.accessFor over MAIN's data/graph/edit-access.json (accessRegistry);
+     nothing here works the rule out. "Request edit access" is one proposal changing only data/projects.json
+     (a Write role), or a prefilled GitHub issue (read-only). An admin also gets Remove per person and Add
+     person, each one proposal. Every string from the file is set as text. */
+  function accessOn() {
+    return Boolean(state.session) && state.access === 'ok' && !ed.on && !document.body.classList.contains('hc-editor-on');
+  }
+  function drawIfAccess(el, gen, draw) {
+    if (!sessionGen.isCurrent(gen) || !state.session) return;
+    if (!accessOn()) { el.removeAttribute('data-hc-members-done'); mem.done.delete(el); return; }
+    if ('isConnected' in el && !el.isConnected) return;
+    draw();
+  }
+
+  async function projectNameOf(id) {
+    const doc = await dataFile('data/projects.json');
+    const p = isPlain(doc) && Array.isArray(doc.projects) ? doc.projects.find((x) => isPlain(x) && x.id === id) : null;
+    return p && typeof p.name === 'string' && p.name.trim() ? p.name.trim() : id;
+  }
+
+  /* One access proposal: main's data/projects.json at main's sha now, the one change, one new branch. */
+  async function sendAccessProposal(o, ui) {
+    const show = (text, ok) => {
+      ui.result.replaceChildren(...[].concat(text));
+      ui.result.hidden = false;
+      ui.result.classList.toggle('is-error', !ok);
+    };
+    const key = `${o.op}:${String(o.login).toLowerCase()}`;
+    if (proposing || ui.sent.has(key) || !state.client) return;   // each change once from this box: it is open now
+    proposing = true;
+    ui.buttons.forEach((b) => { b.disabled = true; });
+    const gen = sessionGen.current();
+    let out;
+    try {
+      const sha = await C.resolveRef(state.client, 'main');
+      const answer = await sessionCache().get(sha, 'data/projects.json');
+      if (!answer || !answer.ok) throw new Error('data/projects.json could not be read from main');
+      const draft = C.accessRequestDraft(answer.text, o.projectId, o.login, o.op);
+      out = draft.problem ? { ok: false, status: 0, message: `Nothing was sent: ${draft.problem}.` }
+        : await C.runPropose(state.client, {
+          login: sessionLogin(), summary: C.accessProposalTitle(o), now: Date.now(), origin: window.location.origin, target: null,
+          changes: [{ path: 'data/projects.json', text: draft.text, original: answer.text, baseSha: sha }],
+          pages: [{ label: `Edit access: ${o.name}`, file: 'data/projects.json' }],
+        });
+    } catch (e) {
+      if (quiet(e)) { proposing = false; return; }
+      out = { ok: false, status: 0, message: `Nothing was sent: ${(e && e.message) || e}.` };
+    } finally {
+      proposing = false;
+    }
+    if (!sessionGen.isCurrent(gen)) return;
+    if (out.status === 401) { endSession(out.message); return; }
+    const free = (b) => !ui.sent.has(ui.keys.get(b));
+    if (!out.ok) { ui.buttons.forEach((b) => { b.disabled = !free(b); }); show(out.message, false); return; }
+    ui.sent.add(key);
+    ui.buttons.forEach((b) => { b.disabled = !free(b); });
+    forgetProposals();
+    show([`${out.message} `, link(`${C.GITHUB_WEB}/pull/${out.number}`, `Open #${out.number} on GitHub`)], true);
+  }
+
+  async function decorateProjectAccess(box, gen) {
+    const id = box.getAttribute('data-hc-project') || '';
+    if (!PROJECT_ID_SAFE_RE.test(id)) return;
+    const [doc, name] = await Promise.all([accessRegistry(), projectNameOf(id)]);
+    drawIfAccess(box, gen, () => {
+      if (box.querySelector('.hc-access')) return;
+      const login = sessionLogin();
+      const a = C.accessFor(doc, id, login, state.role);
+      const unread = !doc && a.why !== 'site-wide';
+      const result = h('p', { class: 'hc-access-result cms-action-result', role: 'status' });
+      result.hidden = true;
+      const buttons = [];
+      const ui = { result, buttons, sent: new Set(), keys: new Map() };    // keys: a button -> the one change it sends
+      const say = (text) => { result.textContent = text; result.hidden = false; result.classList.toggle('is-error', true); };
+      const propose = (o) => sendAccessProposal(Object.assign({ projectId: id, name }, o), ui);
+      const canPush = Boolean(state.role) && state.role.canPush === true;
+      let ask = null;
+      if (!unread && !a.can && GH_LOGIN_RE.test(login)) {
+        if (canPush && a.why !== 'no-write') {
+          ask = h('button', { type: 'button', class: 'cms-btn cms-btn-primary', 'data-action': 'access-request' }, C.ACCESS_REQUEST_LABEL);
+          ask.addEventListener('click', () => propose({ kind: 'request', op: 'add', login }));
+          buttons.push(ask);
+          ui.keys.set(ask, `add:${login.toLowerCase()}`);
+        } else {
+          ask = link(C.accessIssueUrl({ login, projectId: id, name }), C.ACCESS_REQUEST_LABEL, 'cms-btn');
+          ask.setAttribute('data-action', 'access-issue');
+        }
+      }
+      const admin = Boolean(state.role) && state.role.key === 'admin' && state.role.canPush === true;
+      const rows = C.accessEditors(doc, id).map((e) => {
+        let remove = null;
+        if (admin) {
+          remove = h('button', { type: 'button', class: 'cms-btn hc-access-remove', 'data-action': 'access-remove',
+            'aria-label': `Remove ${e.login} from ${name}` }, 'Remove');
+          remove.addEventListener('click', () => propose({ kind: 'change', op: 'remove', login: e.login }));
+          buttons.push(remove);
+          ui.keys.set(remove, `remove:${e.login.toLowerCase()}`);
+        }
+        return h('li', { class: 'hc-access-row' }, h('span', { class: 'hc-access-login', text: e.login }),
+          h('span', { class: 'hc-access-chip', text: e.chip }), remove);
+      });
+      let addForm = null;
+      if (admin) {
+        const input = h('input', { type: 'text', 'data-field': 'access-login', class: 'hc-access-input', autocomplete: 'off',
+          spellcheck: 'false', placeholder: 'GitHub login', 'aria-label': `GitHub login to add to ${name}` });
+        const add = h('button', { type: 'button', class: 'cms-btn', 'data-action': 'access-add' }, 'Add person');
+        add.addEventListener('click', () => {
+          const who = String(input.value || '').trim();
+          if (!GH_LOGIN_RE.test(who)) { say(`'${who.slice(0, 60)}' is not a GitHub login.`); return; }
+          propose({ kind: 'change', op: 'add', login: who });
+        });
+        buttons.push(add);
+        addForm = h('div', { class: 'hc-access-add' }, input, add);
+      }
+      box.insertBefore(kept(h('section', { class: 'hc-access', 'data-hc-access': true, 'aria-label': 'Edit access' },
+        h('p', { class: 'hc-access-text', text: unread ? C.ACCESS_UNREAD_TEXT : a.text }),
+        ask,
+        unread ? null : h('div', { class: 'hc-access-who' },
+          h('p', { class: 'hc-access-who-label', text: C.ACCESS_SECTION_LABEL }),
+          rows.length ? h('ul', { class: 'hc-access-list' }, ...rows) : null,
+          h('p', { class: 'hc-access-sitewide', text: C.ACCESS_SITE_WIDE_TEXT }),
+          addForm),
+        result)), box.firstChild);
+    });
+  }
+
   const MEMBER_SURFACES = Object.freeze({ lab: decorateLab, people: decoratePeople, popover: decoratePopover,
     authors: decorateAuthors });
+  // drawn for every signed-in session (read-only too), not only members
+  const SESSION_SURFACES = Object.freeze({ 'project-access': decorateProjectAccess });
 
-  /* Decorate every marked surface not yet done; a no-op unless membersOn().
-     Members-only detail is a page-local extra: it never breaks the Editor. */
+  /* Decorate every marked surface not yet done: the members-only ones only when membersOn(), the
+     session ones (SESSION_SURFACES) when accessOn(). A page-local extra: it never breaks the Editor. */
   function membersSweep() {
     clearTimeout(mem.timer);
     mem.timer = null;
-    if (!membersOn()) return;
+    if (!accessOn()) return;
+    const members = membersOn();
     let found = [];
     try { found = Array.from(document.querySelectorAll('[data-hc-surface]')); } catch (e) { found = []; }
     found.forEach((el) => {
-      const decorate = MEMBER_SURFACES[el.getAttribute('data-hc-surface')];
+      const kind = el.getAttribute('data-hc-surface');
+      const decorate = ownKey(SESSION_SURFACES, kind) ? SESSION_SURFACES[kind] : (members && ownKey(MEMBER_SURFACES, kind) ? MEMBER_SURFACES[kind] : null);
       if (typeof decorate !== 'function' || el.hasAttribute('data-hc-members-done')) return;
       el.setAttribute('data-hc-members-done', '');
       mem.done.add(el);

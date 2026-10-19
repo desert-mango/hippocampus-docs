@@ -396,7 +396,7 @@
         <h1 style="margin-top:0.8rem">${esc(p.name)}</h1>
         <p class="lead">${esc(p.tagline)} ${statusBadge(p.status)}</p>
         <div class="detail-grid">
-          <aside class="detail-aside"><div class="aside-box">
+          <aside class="detail-aside"><div class="aside-box" data-hc-surface="project-access" data-hc-project="${esc(p.id)}">
             <div><h3>Repositories</h3><ul>${repoRows}</ul></div>
             ${hw ? `<div><h3>Hardware</h3><ul>${hw}</ul></div>` : ''}
             ${docs ? `<div><h3>See also</h3><ul>${docs}</ul></div>` : ''}

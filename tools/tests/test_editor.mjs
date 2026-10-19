@@ -3398,6 +3398,7 @@ function reviewGithub(o) {
     m = /^\/issues\/(\d+)\/comments\?/.exec(rest);
     if (m) return wire(200, (o.pulls[m[1]] && o.pulls[m[1]].comments) || []);
     m = /^\/contents\/(.+)\?ref=([0-9a-f]{40})$/.exec(rest);
+    if (m && o.contents && o.contents[`${m[1]}@${m[2]}`] === null) return wire(404, { message: 'Not Found' });
     if (m && o.contents && o.contents[`${m[1]}@${m[2]}`] !== undefined) return wire(200, o.contents[`${m[1]}@${m[2]}`]);
     return null;
   };
@@ -4124,7 +4125,8 @@ test('edit access: Approve and Merge for a Write editor on its project\'s propos
   page = await site('removed-one', projectPr('nathalie', ['content/projects/learning-to-swim.md']));
   assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'update', 'close'], 'removed by an admin');
   // no access file on main (not built yet, or the read failed): fails closed
-  page = await reviewSite(ed, { perms: { push: true }, pulls: { 1: projectPr('nathalie', ['content/projects/learning-to-swim.md']) } }, 1);
+  page = await reviewSite(ed, { perms: { push: true }, contents: { [`${ACCESS_FILE}@${MAIN_SHA}`]: null },
+    pulls: { 1: projectPr('nathalie', ['content/projects/learning-to-swim.md']) } }, 1);
   assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'update', 'close'], 'no access file: no Approve');
 });
 
