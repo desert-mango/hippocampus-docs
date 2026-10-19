@@ -950,31 +950,112 @@
     return c ? c.html_url : null;
   }
 
-  /* Who may approve (Kyle, 2026-10-14). A project's owners are the GitHub logins in its `owners` list in
-     MAIN's data/projects.json (the caller passes main's registry, never a proposal's). ownsAll is true when
-     every changed file is a file of a project the login owns: its page content/projects/<id>.md, or (with
-     the per-project facts files) data/projects/<id>.json. Anything else (setup, tools, About, Lab, a shared
-     registry, the image list) is never a project owner's. */
+  /* Edit access (Kyle, 2026-10-19). Who can edit which project is decided ONCE, in Python:
+     tools/build_edit_access.py writes data/graph/edit-access.json from each person's commits in the
+     project's repos plus the admins' add and remove lists in data/projects.json (remove wins). This code
+     only READS that file, never works the rule out again. The caller passes MAIN's file (a proposal's copy
+     must never grant). Shape: {note, projects: {<id>: {repos, editors: [{login, why, repos_with_commits}],
+     removed: [{login, had_commits}]}}}. Logins compare lowercased. Anything odd grants nothing. */
+  const ACCESS_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+  const ACCESS_SITE_WIDE_TEXT = 'Admins and Maintainers can edit every project.';
+  const ACCESS_REQUEST_LABEL = 'Request edit access';
+  const ACCESS_SECTION_LABEL = 'Who can edit';
+  const ACCESS_TEXTS = Object.freeze({
+    added: 'An admin gave you access to this project.',
+    removed: 'An admin removed your access to this project.',
+    none: 'You have no commits in this project\'s repos yet.',
+    'no-write': 'You have commits here, but your GitHub account can\'t approve on this site yet: ask an admin to add you as a Write collaborator.',
+    'no-data': 'This project\'s access list is not built yet: only admins can approve here.',
+  });
+  const isAccessCount = (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+  const reposWord = (n) => (n === 1 ? 'repo' : 'repos');
+  /* One project's entry of the access file, or null (missing, odd, or a name like __proto__). */
+  function accessProject(doc, projectId) {
+    if (!isObj(doc) || !isObj(doc.projects) || typeof projectId !== 'string') return null;
+    if (!Object.prototype.hasOwnProperty.call(doc.projects, projectId)) return null;
+    const p = doc.projects[projectId];
+    return isObj(p) ? p : null;
+  }
+  /* The well-formed editor rows of a project entry: a login, why 'commits' (with k >= 1 of n repos) or
+     'added' (k = 0). A row that breaks the shape names no one. */
+  function accessEditorRows(p) {
+    const n = p && isAccessCount(p.repos) ? p.repos : null;
+    return listOf(p && p.editors).filter((e) => isObj(e) && typeof e.login === 'string' && ACCESS_LOGIN_RE.test(e.login)
+      && isAccessCount(e.repos_with_commits) && ((e.why === 'commits' && e.repos_with_commits >= 1 && n !== null && e.repos_with_commits <= n)
+        || (e.why === 'added' && e.repos_with_commits === 0)));
+  }
+  function accessRemovedRows(p) {
+    return listOf(p && p.removed).filter((e) => isObj(e) && typeof e.login === 'string' && ACCESS_LOGIN_RE.test(e.login)
+      && typeof e.had_commits === 'boolean');
+  }
+  /* The editor's role object (roleFromPermissions) -> 'site-wide' | 'write' | 'read'. Anything else is read-only. */
+  function accessRoleKind(role) {
+    const r = isObj(role) ? role : {};
+    if (r.canPush !== true) return 'read';
+    if (r.key === 'admin' || r.key === 'maintain') return 'site-wide';
+    return r.key === 'push' ? 'write' : 'read';
+  }
+  /* What one person can do on one project -> {can, why, text, editor, removed, hadCommits, reposWithCommits,
+     repos}. why: 'site-wide' (Admin or Maintain: every project), 'commits' / 'added' (an editor with a Write
+     role), 'no-write' (an editor whose GitHub role cannot approve), 'removed', 'none', or 'no-data' (the
+     project is not in the file yet: admins only, fails closed). */
+  function accessFor(doc, projectId, login, role) {
+    const kind = accessRoleKind(role);
+    const p = accessProject(doc, projectId);
+    const repos = p && isAccessCount(p.repos) ? p.repos : null;
+    const out = (can, why, text, extra) => Object.assign({ can, why, text, editor: null, removed: false, hadCommits: false,
+      reposWithCommits: 0, repos }, extra || {});
+    if (kind === 'site-wide') {
+      return out(true, 'site-wide', `You can edit every project (${role.key === 'admin' ? 'Admin' : 'Maintainer'}).`);
+    }
+    if (!p) return out(false, 'no-data', ACCESS_TEXTS['no-data']);
+    const me = typeof login === 'string' && login ? login.toLowerCase() : '';
+    if (!me) return out(false, 'none', ACCESS_TEXTS.none);
+    const gone = accessRemovedRows(p).find((e) => e.login.toLowerCase() === me);
+    if (gone) return out(false, 'removed', ACCESS_TEXTS.removed, { removed: true, hadCommits: gone.had_commits });
+    const ed = accessEditorRows(p).find((e) => e.login.toLowerCase() === me);
+    if (!ed) return out(false, 'none', ACCESS_TEXTS.none);
+    const extra = { editor: { login: ed.login, why: ed.why, reposWithCommits: ed.repos_with_commits },
+      hadCommits: ed.why === 'commits', reposWithCommits: ed.repos_with_commits };
+    if (kind !== 'write') return out(false, 'no-write', ACCESS_TEXTS['no-write'], extra);
+    if (ed.why === 'added') return out(true, 'added', ACCESS_TEXTS.added, extra);
+    return out(true, 'commits',
+      `You can edit this project: you have commits in ${ed.repos_with_commits} of its ${repos} ${reposWord(repos)}.`, extra);
+  }
+  const canEditProject = (doc, projectId, login, role) => accessFor(doc, projectId, login, role).can;
+  /* The "Who can edit" rows of one project, in the file's order: {login, why, chip}. The chip says why
+     the site lists them; it does not claim GitHub enforces each one. */
+  function accessEditors(doc, projectId) {
+    const p = accessProject(doc, projectId);
+    if (!p) return [];
+    return accessEditorRows(p).map((e) => ({ login: e.login, why: e.why,
+      chip: e.why === 'added' ? 'added by an admin' : `commits in ${e.repos_with_commits} of ${p.repos} ${reposWord(p.repos)}` }));
+  }
+
+  /* Who may approve: ownsAll is true when every changed file is a file of a project that lists the login
+     as an editor in MAIN's edit-access.json (the caller passes it as `access`): its page
+     content/projects/<id>.md, or its facts file data/projects/<id>.json. Anything else (setup, tools, About,
+     Lab, a shared registry, the image list, data/projects.json itself) is never a project editor's. */
   const PROJECT_FILE_RE = /^(?:content\/projects\/([a-z0-9][a-z0-9-]{0,80})\.md|data\/projects\/([a-z0-9][a-z0-9-]{0,80})\.json)$/;
   function ownsAll(o) {
     const c = o || {};
     const login = typeof c.login === 'string' ? c.login.toLowerCase() : '';
     const files = Array.isArray(c.files) ? c.files : null;
-    const list = c.projects && Array.isArray(c.projects.projects) ? c.projects.projects : [];
     if (!login || !files || !files.length) return false;
     return files.every((f) => {
       const m = typeof f === 'string' ? PROJECT_FILE_RE.exec(f) : null;
       const id = m ? (m[1] || m[2]) : null;
-      const p = id ? list.find((x) => x && x.id === id) : null;
-      return Boolean(p) && Array.isArray(p.owners) && p.owners.some((w) => typeof w === 'string' && w.toLowerCase() === login);
+      const p = id ? accessProject(c.access, id) : null;
+      return Boolean(p) && !accessRemovedRows(p).some((e) => e.login.toLowerCase() === login)
+        && accessEditorRows(p).some((e) => e.login.toLowerCase() === login);
     });
   }
 
-  /* Which buttons a role gets (D8, owners 2026-10-14). Read-only: none. Write ("Editor"): request changes,
-     update and close; Approve and Merge only when ctx shows the proposal is wholly inside projects the
-     member owns (ownsAll), and never Approve on their own proposal. Maintain and Admin: all. A merged PR
-     offers only Undo on GitHub (Revert needs write, [S89]); a closed one nothing. ctx: {login, files
-     (changed file names, or null while unread), projects (main's data/projects.json)}. */
+  /* Which buttons a role gets (D8; edit access 2026-10-19). Read-only: none. Write ("Editor"): request
+     changes, update and close; Approve and Merge only when ctx shows the proposal is wholly inside projects
+     that list the member as an editor (ownsAll), and never Approve on their own proposal. Maintain and Admin:
+     all. A merged PR offers only Undo on GitHub (Revert needs write, [S89]); a closed one nothing. ctx:
+     {login, files (changed file names, or null while unread), access (main's data/graph/edit-access.json)}. */
   function reviewActionsFor(role, pull, ctx) {
     const r = role || {};
     const p = pull || {};
@@ -3179,8 +3260,8 @@
 
   /* Who may approve ONE edit of `path` (plan-u5 r1): what GitHub's ruleset would let them approve. A
      repository admin anywhere (the admin role bypasses the ruleset); a maintainer or write member only on
-     a page of a project they own (owners from MAIN's data/projects.json = its CODEOWNERS line); nobody on
-     their own proposal. permission: the collaborator API's role_name ('admin' | 'maintain' | 'write' |
+     a page of a project that lists them as an editor (MAIN's data/graph/edit-access.json, passed as
+     `access`; the same list renders its CODEOWNERS line); nobody on their own proposal. permission: the collaborator API's role_name ('admin' | 'maintain' | 'write' |
      'triage' | 'read'; its `permission` field reports Maintain as write). */
   function mayApproveEdit(o) {
     const c = o || {};
@@ -3189,7 +3270,7 @@
     if (!login || !author || login === author) return false;
     if (c.permission === 'admin') return true;
     if (c.permission !== 'maintain' && c.permission !== 'write') return false;
-    return ownsAll({ login, files: [c.path], projects: c.projects });
+    return ownsAll({ login, files: [c.path], access: c.access });
   }
   /* plan-u5 B3: edit-by-edit review only for a proposal the editor made (head ref cms/… in THIS
      repository), open, not a draft, whose every changed file is an existing page (content/**.md,
@@ -3611,7 +3692,8 @@
     isMachineryPath, isDerivedPath, pullBadges, loadPullFiles, ageText,
     PREVIEW_CONTENT_ONLY_TEXT, PREVIEW_UNLISTED_TEXT, previewScope,
     gateRunOf, checkStatus, annotationRows, loadAnnotations, annotationText, undoOnGitHubUrl,
-    vercelCommentUrl, ownsAll, reviewActionsFor, reviewRequest, actionOutcome, runReviewAction,
+    vercelCommentUrl, ownsAll, reviewActionsFor,
+    ACCESS_SITE_WIDE_TEXT, ACCESS_REQUEST_LABEL, ACCESS_SECTION_LABEL, ACCESS_TEXTS, accessFor, canEditProject, accessEditors, reviewRequest, actionOutcome, runReviewAction,
     previewPages, loadHeadRegistries,
     ID_RULE_TEXT, STRICT_JSON_TEXT, LEAVE_TEXT, DISCARD_TEXT, RAW_REGISTRIES, DRAFTS_KEY, draftsKey, SNIPPETS, SNIPPET_CATALOG,
     editKind, pageTree, pageList, pageIdForFile, routeForPage,
