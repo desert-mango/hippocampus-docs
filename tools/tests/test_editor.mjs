@@ -3669,6 +3669,43 @@ test('js/editor.js the proposals list: a merged proposal says Live and opens on 
   assert.deepEqual(page.opens.map((o) => o[0]), ['https://github.com/desert-mango/hippocampus-docs/pull/3']);
 });
 
+/* Edit access (2026-10-19): an open proposal that changes only data/projects.json's add or remove lists gets a
+   label in the list: "Access request" (someone asking for themselves) or "Access change", and one line per
+   change, "<login>: add|remove on <project>". Judged from the file's two texts (merge base and head), never the
+   title. */
+test('js/editor.js the proposals list: access proposals get a label from the diff, never from the title', async () => {
+  const main = readRepo('data/projects.json');
+  const BASE = 'a1'.repeat(20);
+  const H1 = 'b1'.repeat(20);
+  const H2 = 'c1'.repeat(20);
+  const H3 = 'd1'.repeat(20);
+  const one = [fileRow('data/projects.json')];
+  const at = (sha, text) => ({ [`data/projects.json@${sha}`]: text });
+  const pulls = {
+    11: { pull: openPull(11, 'new-person', H1, { title: 'Please', base: { ref: 'main', sha: BASE } }), files: one },
+    12: { pull: openPull(12, 'an-admin', H2, { title: 'Tidy up', base: { ref: 'main', sha: BASE } }), files: one },
+    13: { pull: openPull(13, 'sneaky', H3, { title: 'Edit access request: sneaky for Core', base: { ref: 'main', sha: BASE } }),
+      files: one },
+  };
+  const intro = JSON.parse(main); intro.intro = 'Changed.';
+  const contents = Object.assign({}, at(BASE, main),
+    at(H1, C.accessRequestDraft(main, 'core-stack', 'new-person', 'add').text),
+    at(H2, C.accessRequestDraft(main, 'scalar-field', 'someone', 'remove').text),
+    at(H3, C.formatLike(main, intro)));
+  const page = await reviewSite('nathalie', { perms: { push: true }, pulls, contents });
+  await settle();
+  const row = (n) => page.one((e) => e.classList.contains('hc-prow') && e.attrs['data-pr'] === String(n));
+  const label = (n) => findAll(row(n), (e) => e.classList.contains('hc-prow-access') && !e.hidden)[0];
+  assert.ok(label(11), trayText(page));
+  assert.equal(findAll(label(11), (e) => e.classList.contains('hc-access-kind'))[0].textContent, 'Access request');
+  assert.match(label(11).textContent, /new-person: add on core-stack/);
+  assert.match(findAll(row(11), (e) => e.attrs['data-action'] === 'open-proposal')[0].attrs['aria-label'],
+    /Access request: new-person: add on core-stack/);
+  assert.equal(findAll(label(12), (e) => e.classList.contains('hc-access-kind'))[0].textContent, 'Access change');
+  assert.match(label(12).textContent, /someone: remove on scalar-field/);
+  assert.equal(label(13), undefined, 'a title alone never makes an access proposal');
+});
+
 // ----------------------------------------- /cms/ rows, re-homed: Media ---
 /* The js/cms.js rows of test_cms_media.mjs: the Media tab, "Image from
    Media" in the Changes tab's block editor, and New person's "Photo from
