@@ -4168,6 +4168,25 @@ test('owners: Approve and Merge for a Write owner on its own project\'s proposal
   assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'update', 'close'], 'no access file: no Approve');
 });
 
+test('edit access: a granting copy of edit-access.json served by the site (the deployment) is ignored: only main\'s, through GitHub', async () => {
+  const projectPr = (author, files) => ({ pull: openPull(1, author, HEAD_1), files: files.map((f) => fileRow(f)), runs: runs(gateRun()), comments: [] });
+  const ed = 'kyle-nelson-berkeley';
+  const granting = JSON.parse(accessText([ed, 'bob']));                 // what a branch's preview deployment might serve
+  const hc = { [ACCESS_FILE]: granting };
+  const page = openSite({ hash: '#/?editor=proposals&pr=1', hc, session: C.makeSession(TOKEN_A, null, ed, Date.now()),
+    intercept: reviewGithub({ login: ed, perms: { push: true }, contents: accessAtMain([]),
+      pulls: { 1: projectPr('nathalie', ['content/projects/learning-to-swim.md']) } }) });
+  await settle();
+  assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'update', 'close'],
+    'main lists no editor: no Approve, no Merge');
+  assert.ok(!page.hcReads.includes(ACCESS_FILE), 'the site\'s own copy is never even read');
+  // the Changes tab of the project page says the same
+  const p2 = await editorOn({ hash: '#/projects/core-stack', hc, files: { [ACCESS_FILE]: accessText([]) } });
+  await p2.showData();
+  const line = p2.one((e) => e.classList.contains('hc-access-line') && !e.hidden);
+  assert.equal(line.textContent, 'You have no commits in this project\'s repos yet.');
+});
+
 test('edit access: read again from the site after a minute, so a changed list shows without a reload', async () => {
   const projectPr = (author, files) => ({ pull: openPull(1, author, HEAD_1), files: files.map((f) => fileRow(f)), runs: runs(gateRun()), comments: [] });
   const page = await reviewSite('kyle-nelson-berkeley', { perms: { push: true }, contents: accessAtMain(['kyle-nelson-berkeley']),

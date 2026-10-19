@@ -995,6 +995,15 @@ test('project page, Write role without access: "Request edit access" opens ONE p
   assert.equal(btn.disabled, true, 'sent once');
   await click(btn);
   assert.equal(w.writes.length, 6, 'a second click sends nothing');
+  assert.equal(result.textContent, 'This change is already open as a proposal.', 'and says why');
+});
+
+test('project page: a granting edit-access.json served by the site itself is ignored; main\'s, through GitHub, decides', async () => {
+  const site = await member({ hc: { [ACCESS_FILE]: accessDoc({ editors: [[ME, 'commits', 2]] }) }, extra: accessExtra(accessDoc({})) });
+  const a = accessBox(await site.project('core-stack'));
+  assert.equal(textOf(a.querySelector('.hc-access-text')), 'You have no commits in this project\'s repos yet.');
+  assert.ok(a.querySelector('button[data-action="access-request"]'), 'it offers Request: it cannot edit');
+  assert.ok(!site.dataReads.includes(ACCESS_FILE), 'the site\'s copy is never read');
 });
 
 test('project page: removed by an admin (may ask again), no data yet, and a failed read', async () => {
@@ -1046,7 +1055,12 @@ test('project page, Maintainer: every project; Admin: Remove per person and Add 
   assert.deepEqual(w2.writes, []);
   assert.match(textOf(a.querySelector('.hc-access-result')), /not a GitHub login/);
   input.value = '  New-Person ';
-  await click(add);
+  // two clicks before the first proposal is sent: the second says to wait, and sends nothing
+  (add.listeners.click || []).forEach((fn) => fn({ preventDefault() {}, target: add }));
+  (add.listeners.click || []).forEach((fn) => fn({ preventDefault() {}, target: add }));
+  assert.equal(textOf(a.querySelector('.hc-access-result')), 'Another proposal is being sent — wait a moment.');
+  await settle();
+  assert.equal(w2.writes.filter((x) => x.rest === '/pulls').length, 1, 'one proposal only');
   assert.equal(w2.writes[0].body.content, C.accessRequestDraft(main, 'core-stack', 'New-Person', 'add').text);
   assert.equal(w2.writes.find((x) => x.rest === '/pulls').body.title, `Edit access change: add New-Person to ${CORE}`);
 });
