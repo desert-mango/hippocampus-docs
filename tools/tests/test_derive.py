@@ -444,7 +444,8 @@ class TestWorkflows(unittest.TestCase):
 
     def test_derive_workflow_github_data(self):
         d = self.derive
-        run = [l for l in d.splitlines() if "python3 tools/derive.py" in l]
+        run = [l for l in d.splitlines() if "python3 tools/derive.py" in l
+               and "--contributors-if-changed" in l]
         self.assertEqual(len(run), 1, run)
         self.assertIn('--contributors-if-changed "$BEFORE" --github-data', run[0])
         perms = d[d.index("    permissions:"):d.index("    steps:")]
@@ -453,6 +454,30 @@ class TestWorkflows(unittest.TestCase):
         self.assertIn("::warning", d)
         self.assertIn(SOFT_FAIL, d)
         self.assertIn("set -euo pipefail", d)
+
+
+    def test_derive_workflow_daily_schedule(self):
+        # plan A3 + A13(b): a daily rebuild of the contributor counts, and a
+        # manual one; neither reads BEFORE nor runs the GitHub layer
+        d = self.derive
+        on = d[d.index("\non:\n"):d.index("\nconcurrency:")]
+        self.assertIn("  push:\n    branches: [main]", on)
+        self.assertIn("  schedule:\n    - cron: '17 4 * * *'", on)
+        self.assertIn("  workflow_dispatch:", on)
+        guard = [l.strip() for l in d.splitlines() if l.strip().startswith("if: github.actor")]
+        self.assertEqual(guard, ["if: github.actor != 'github-actions[bot]' "
+                                 "|| github.event_name != 'push'"])
+        run = [l.strip() for l in d.splitlines() if "python3 tools/derive.py" in l]
+        self.assertEqual(len(run), 2, run)
+        sched = [l for l in run if "--contributors-if-changed" not in l]
+        self.assertEqual(len(sched), 1, run)
+        self.assertTrue(sched[0].startswith("python3 tools/derive.py --contributors |"),
+                        sched)
+        self.assertNotIn("--github-data", sched[0])
+        self.assertNotIn("BEFORE", sched[0])
+        self.assertIn("EVENT_NAME: ${{ github.event_name }}", d)
+        self.assertIn('if [ "$EVENT_NAME" = push ]; then', d)
+        self.assertIn("git status --porcelain search/ data/graph/", d)
 
 
 class TestHygiene(unittest.TestCase):
