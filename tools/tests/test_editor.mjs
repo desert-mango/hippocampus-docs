@@ -4094,33 +4094,53 @@ test('V2: a message (or the image picker\'s button) unfolds a tucked bubble, wit
   assert.equal(page.one((e) => e.classList.contains('hc-dock')).attrs.inert, undefined, 'and it is not inert');
 });
 
-/* Kyle, 2026-10-14: a Write member who owns a project (main's data/projects.json `owners`) sees Approve and
-   Merge on someone else's proposal that only touches that project; not on their own; not when it also
-   touches another file. */
-test('owners: Approve and Merge for a Write owner on its own project\'s proposal by someone else; not on its own', async () => {
+/* Edit access (Kyle, 2026-10-19): a Write member who is an editor of a project (main's
+   data/graph/edit-access.json, built by tools/build_edit_access.py from commits plus the admins' add and remove
+   lists) sees Approve and Merge on someone else's proposal that only touches that project; not on their own;
+   not when it also touches another file; not when an admin removed them. */
+const ACCESS_FILE = 'data/graph/edit-access.json';
+const accessText = (editors, removed) => `${JSON.stringify({ note: 'test', projects: {
+  'learning-to-swim': { repos: 2, editors: editors.map((login) => ({ login, why: 'commits', repos_with_commits: 1 })),
+    removed: (removed || []).map((login) => ({ login, had_commits: true })) },
+  'core-stack': { repos: 15, editors: editors.map((login) => ({ login, why: 'commits', repos_with_commits: 2 })),
+    removed: (removed || []).map((login) => ({ login, had_commits: true })) } } }, null, 1)}\n`;
+const accessAtMain = (editors, removed) => ({ [`${ACCESS_FILE}@${MAIN_SHA}`]: accessText(editors, removed) });
+
+test('edit access: Approve and Merge for a Write editor on its project\'s proposal by someone else; not on its own', async () => {
   const projectPr = (author, files) => ({ pull: openPull(1, author, HEAD_1), files: files.map((f) => fileRow(f)), runs: runs(gateRun()), comments: [] });
-  const owner = 'kyle-nelson-berkeley';
-  let page = await reviewSite(owner, { perms: { push: true }, pulls: { 1: projectPr('nathalie', ['content/projects/learning-to-swim.md']) } }, 1);
+  const ed = 'kyle-nelson-berkeley';
+  const contents = accessAtMain([ed], ['removed-one']);
+  const site = (login, pr) => reviewSite(login, { perms: { push: true }, contents, pulls: { 1: pr } }, 1);
+  let page = await site(ed, projectPr('nathalie', ['content/projects/learning-to-swim.md']));
   assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['approve', 'request-changes', 'merge', 'update', 'close']);
-  page = await reviewSite(owner, { perms: { push: true }, pulls: { 1: projectPr(owner, ['content/projects/learning-to-swim.md']) } }, 1);
+  page = await site(ed, projectPr(ed, ['content/projects/learning-to-swim.md']));
   assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'merge', 'update', 'close'], 'its own: no Approve');
   assert.match(trayText(page), /Someone else approves your own proposal/);
-  page = await reviewSite(owner, { perms: { push: true }, pulls: { 1: projectPr('nathalie', ['content/projects/learning-to-swim.md', 'content/about.md']) } }, 1);
+  page = await site(ed, projectPr('nathalie', ['content/projects/learning-to-swim.md', 'content/about.md']));
   assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'update', 'close'], 'About is not its project');
-  page = await reviewSite('someone-else', { perms: { push: true }, pulls: { 1: projectPr('nathalie', ['content/projects/learning-to-swim.md']) } }, 1);
-  assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'update', 'close'], 'not an owner');
+  page = await site('someone-else', projectPr('nathalie', ['content/projects/learning-to-swim.md']));
+  assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'update', 'close'], 'not an editor');
+  assert.match(trayText(page), /for a project's editors on that project's pages/);
+  page = await site('removed-one', projectPr('nathalie', ['content/projects/learning-to-swim.md']));
+  assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'update', 'close'], 'removed by an admin');
+  // no access file on main (not built yet, or the read failed): fails closed
+  page = await reviewSite(ed, { perms: { push: true }, pulls: { 1: projectPr('nathalie', ['content/projects/learning-to-swim.md']) } }, 1);
+  assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'update', 'close'], 'no access file: no Approve');
 });
 
-test('owners: read again from the site after a minute, so a changed owners list shows without a reload', async () => {
+test('edit access: read again from the site after a minute, so a changed list shows without a reload', async () => {
   const projectPr = (author, files) => ({ pull: openPull(1, author, HEAD_1), files: files.map((f) => fileRow(f)), runs: runs(gateRun()), comments: [] });
-  const page = await reviewSite('kyle-nelson-berkeley', { perms: { push: true }, pulls: { 1: projectPr('nathalie', ['content/projects/learning-to-swim.md']) } }, 1);
-  // the owners come from main's file through GitHub: each read asks where main points now (the file itself is
+  const page = await reviewSite('kyle-nelson-berkeley', { perms: { push: true }, contents: accessAtMain(['kyle-nelson-berkeley']),
+    pulls: { 1: projectPr('nathalie', ['content/projects/learning-to-swim.md']) } }, 1);
+  // the access file comes from main through GitHub: each read asks where main points now (the file itself is
   // cached by commit, so an unchanged main costs one small read)
   const reads = () => page.calls.filter((c) => /\/git\/ref\/heads\/main$/.test(c.url)).length;
-  assert.ok(page.calls.some((c) => /\/contents\/data\/projects\.json\?ref=[0-9a-f]{40}/.test(c.url)), 'main\'s file, through GitHub');
+  assert.ok(page.calls.some((c) => /\/contents\/data\/graph\/edit-access\.json\?ref=[0-9a-f]{40}/.test(c.url)), 'main\'s file, through GitHub');
+  assert.ok(!page.calls.some((c) => c.url.includes(`/contents/data/projects.json?ref=${MAIN_SHA}`)),
+    'main\'s index is not read for Approve any more');
   const redraw = async () => { page.tab('changes').click(); await settle(); page.tab('proposals').click(); await settle(); };
   const first = reads();
-  assert.ok(first >= 1, 'the owners were read');
+  assert.ok(first >= 1, 'the access file was read');
   assert.ok(actionButton(page, 'approve'), 'drawn with Approve');
   await redraw();
   assert.ok(actionButton(page, 'approve'), 'the card is drawn again');
@@ -4134,15 +4154,37 @@ test('owners: read again from the site after a minute, so a changed owners list 
   assert.ok(reads() > first, 'read again after the minute');
 });
 
-test('owners: a rename out of a file it does not own, or a file list GitHub cut short, gives no Approve or Merge', async () => {
+test('edit access: the Changes tab on a project page says what you can do there, in one line', async () => {
+  const line = (page) => page.one((e) => e.classList.contains('hc-access-line') && !e.hidden);
+  let page = await editorOn({ hash: '#/projects/core-stack', files: { [ACCESS_FILE]: accessText(['bob']) } });
+  await page.showData();
+  assert.ok(line(page), trayText(page));
+  assert.equal(line(page).textContent, 'You can edit this project: you have commits in 2 of its 15 repos.');
+  page = await editorOn({ hash: '#/projects/core-stack', files: { [ACCESS_FILE]: accessText([]) } });
+  await page.showData();
+  assert.equal(line(page).textContent, 'You have no commits in this project\'s repos yet.');
+  page = await editorOn({ hash: '#/projects/core-stack', files: { [ACCESS_FILE]: accessText([], ['bob']) } });
+  await page.showData();
+  assert.equal(line(page).textContent, 'An admin removed your access to this project.');
+  page = await editorOn({ hash: '#/projects/core-stack', variant: 'maintain', files: { [ACCESS_FILE]: accessText([]) } });
+  await page.showData();
+  assert.equal(line(page).textContent, 'You can edit every project (Maintainer).');
+  // not a project page: no line
+  page = await editorOn({ files: { [ACCESS_FILE]: accessText(['bob']) } });
+  await page.showData();
+  assert.equal(line(page), undefined);
+});
+
+test('edit access: a rename out of a file it may not edit, or a file list GitHub cut short, gives no Approve or Merge', async () => {
   const owner = 'kyle-nelson-berkeley';
+  const contents = accessAtMain([owner]);
   const renamed = { pull: openPull(1, 'nathalie', HEAD_1), runs: runs(gateRun()), comments: [],
     files: [Object.assign(fileRow('content/projects/learning-to-swim.md'), { status: 'renamed', previous_filename: 'content/about.md' })] };
-  let page = await reviewSite(owner, { perms: { push: true }, pulls: { 1: renamed } }, 1);
+  let page = await reviewSite(owner, { perms: { push: true }, contents, pulls: { 1: renamed } }, 1);
   assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'update', 'close'], 'About moved into the project');
   const cut = { pull: openPull(1, 'nathalie', HEAD_1, { changed_files: 4000 }), runs: runs(gateRun()), comments: [],
     files: [fileRow('content/projects/learning-to-swim.md')] };
-  page = await reviewSite(owner, { perms: { push: true }, pulls: { 1: cut } }, 1);
+  page = await reviewSite(owner, { perms: { push: true }, contents, pulls: { 1: cut } }, 1);
   assert.deepEqual(actionButtons(page).map((b) => b.attrs['data-action']), ['request-changes', 'update', 'close'], 'not every file was listed');
 });
 
@@ -4152,7 +4194,7 @@ test('Data tab (2026-10-14): each project\'s facts file is listed and opens as r
   const link = page.linkTo('#/edit/data/projects/learning-to-swim');
   assert.ok(link, 'the facts file of Learning to Swim is listed');
   assert.match(link.textContent, /data\/projects\/learning-to-swim\.json/);
-  assert.ok(page.linkTo('#/edit/data/projects'), 'the index (ids and owners) is still a registry');
+  assert.ok(page.linkTo('#/edit/data/projects'), 'the index (ids, add and remove) is still a registry');
   await page.follow(link);
   const ta = rawEditor(page);
   assert.ok(ta, 'it opens in the raw JSON editor');
