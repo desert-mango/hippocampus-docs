@@ -1487,7 +1487,7 @@ test('owners: approve and merge for Write only inside its own projects; never it
 /* Each project's facts in its own file (2026-10-14): a bare index (a proposal's head) still maps every project
    to its page; a facts file maps to its project page; the head registries read the changed projects' facts. */
 test('split projects: bare index -> pages; a facts file -> its project page; head registries merge the changed facts', async () => {
-  const index = { intro: 'x', projects: [{ id: 'learning-to-swim', owners: ['k'] }, { id: 'scalar-field', owners: [] }] };
+  const index = { intro: 'x', projects: [{ id: 'learning-to-swim', add: ['k'], remove: [] }, { id: 'scalar-field', add: [], remove: [] }] };
   const regs = { projects: index };
   assert.equal(C.editPath('project/learning-to-swim', regs), 'content/projects/learning-to-swim.md');
   assert.equal(C.editPath('data/projects/learning-to-swim', regs), 'data/projects/learning-to-swim.json');
@@ -1501,11 +1501,13 @@ test('split projects: bare index -> pages; a facts file -> its project page; hea
   const fetcher = async (p) => (files[p] ? { ok: true, status: 200, text: JSON.stringify(files[p]) } : { ok: false, status: 404, text: '' });
   const head = await C.loadHeadRegistries(fetcher, [{ filename: 'data/projects/scalar-field.json', status: 'modified' }]);
   assert.equal(head.projects.projects[1].name, 'Scalar field', 'the changed project\'s name, from its facts at the head');
-  assert.deepEqual(head.projects.projects[1].owners, [], 'the index keeps the owners');
+  assert.deepEqual([head.projects.projects[1].add, head.projects.projects[1].remove], [[], []], 'the index keeps add and remove');
   assert.deepEqual(C.previewPages([{ filename: 'data/projects/scalar-field.json', status: 'modified' }], head)[0],
     { route: '/projects/scalar-field', label: 'Scalar field', file: 'data/projects/scalar-field.json' });
-  assert.deepEqual(C.mergeProjects(index, [{ name: 'L', owners: ['x'], id: 'y' }, null]).projects,
-    [{ id: 'learning-to-swim', owners: ['k'], name: 'L' }, { id: 'scalar-field', owners: [] }]);
+  assert.deepEqual(C.mergeProjects(index, [{ name: 'L', add: ['x'], remove: ['k'], owners: ['x'], id: 'y' }, null]).projects,
+    [{ id: 'learning-to-swim', add: ['k'], remove: [], name: 'L' }, { id: 'scalar-field', add: [], remove: [] }],
+    'a facts file can never set id, add, remove (or the old owners)');
+  assert.deepEqual(Object.keys(C.mergeProjects(index, [{ name: 'L' }]).projects[0]), ['id', 'add', 'remove', 'name']);
 });
 
 /* G (2026-10-14): main's ruleset refuses a merge until a code owner approved and the check passed. The editor
