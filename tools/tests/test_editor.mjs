@@ -1950,7 +1950,7 @@ test('page tree: exactly the registries\' pages — every setup page, project, t
   const list = C.pageList(REGS);
   assert.deepEqual(list.map((p) => p.pageId), [...setupIds, ...projectIds, ...toolIds, 'about']);
   // today's counts, as the report states them
-  assert.deepEqual([setupIds.length, projectIds.length, toolIds.length], [71, 17, 3]);
+  assert.deepEqual([setupIds.length, projectIds.length, toolIds.length], [71, 18, 3]);
   for (const p of list) {
     assert.equal(p.file, C.editPath(p.pageId, REGS), p.pageId);
     assert.equal(C.pageIdForFile(p.file, REGS), p.pageId, `${p.file} maps back`);
@@ -2013,7 +2013,7 @@ test('locked ids: a draft that drops or renames an existing id is refused with t
   assert.equal(C.ID_RULE_TEXT, 'renaming or removing an existing id needs Desert Mango — open an issue');
   const before = readRepo('data/projects.json');
   const ids = C.lockedIds('data/projects.json', JSON.parse(before));
-  assert.equal(ids.length, 17);
+  assert.equal(ids.length, 18);
   assert.equal(C.registryDraftProblem('data/projects.json', before, before), null);
   const renamed = before.replace('"id": "uvms"', '"id": "uvms-2"');
   assert.notEqual(renamed, before);

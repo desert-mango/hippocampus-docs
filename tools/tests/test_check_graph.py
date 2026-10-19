@@ -721,10 +721,10 @@ class TestRealTree(unittest.TestCase):
         self.assertEqual(check.check_contributors(self.contributors, self.projects), [])
 
     def test_the_real_enumeration_is_the_expected_size(self):
-        # 71 setup pages + 17 projects + 3 tools + about
+        # 71 setup pages + 18 projects + 3 tools + about
         rows = check.enumerate_page_nodes(self.setup, self.projects, self.tools)
-        self.assertEqual(len(rows), 92)
-        self.assertEqual(len({r for r, _ in rows}), 92)
+        self.assertEqual(len(rows), 93)
+        self.assertEqual(len({r for r, _ in rows}), 93)
 
 
 if __name__ == "__main__":
