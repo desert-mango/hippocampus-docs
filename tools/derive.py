@@ -41,7 +41,8 @@ no network; like 1-3 they are HARD failures (build_edit_access.py writes
 nothing when contributors.json is missing or too old, and derive stops there).
 
 Output contract (the maintainer protocols quote it): one `derive:` line per
-builder, then `derive: <n> files changed (<paths>)` or `derive: nothing to do`.
+builder (followed by any "  note: ..." lines that builder printed), then
+`derive: <n> files changed (<paths>)` or `derive: nothing to do`.
 "Changed" means the bytes of a file under search/ or data/graph/, or of
 .github/CODEOWNERS (DERIVED_FILES), differ from before the run. A builder that fails stops the run with exit 1: derive names it
 on one line, then passes the builder's own output through unchanged, so the
@@ -94,6 +95,8 @@ GITHUB_DATA = ("build_github_data.py", [])
 GITHUB_FILES = ("data/graph/org-activity.json", "data/graph/github-repos.json",
                 "data/graph/page-authors.json", "data/graph/people-public.json")
 GITHUB_DIRS = ("data/graph/avatars",)
+# a success-path line a builder wants shown (build_edit_access.py: a project with no counts yet)
+NOTE_PREFIX = "  note:"
 GITHUB_SOFT_FAIL = "derive: build_github_data.py FAILED — previous GitHub data kept"
 
 
@@ -219,6 +222,10 @@ def regenerate(root, args):
             sys.stdout.flush()
             return 1
         print(f"derive: {label(builder)} ok")
+        # a builder's own notes (never failures) are shown; its other chatter is not
+        for line in output.splitlines():
+            if line.startswith(NOTE_PREFIX):
+                print(line)
     if args.github_data:
         # LAST, and soft: a GitHub outage never freezes the rest of derive
         kept = github_state(root)
