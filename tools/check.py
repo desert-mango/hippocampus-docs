@@ -259,24 +259,24 @@ READER_REQUIRED_KEYS = {
                                         "commit_date_cloned")}},
     },
     # The project index (since 2026-10-14 each project's facts are in their own
-    # file, data/projects/<id>.json, owner-approved; the index keeps what stays
-    # admin-owned: the list of ids in display order and each project's owners).
+    # file, data/projects/<id>.json; the index keeps what stays admin-owned: the
+    # list of ids in display order and each project's `add` and `remove` lists).
     # Every reader reads the two merged (tools/projects_registry.py,
     # HC.fetchProjects in js/source.js); the facts files' spec is
     # PROJECT_FACTS_SPEC below, applied to every data/projects/*.json.
     "data/projects.json": {
         "keys": ("projects", "intro"),
         "each": {"projects": {
-                     "keys": ("id", "owners"),
+                     "keys": ("id", "add", "remove"),
                      "types": {"id": str},
-                     # 'owners' (Kyle, 2026-10-14): the GitHub logins who may approve
-                     # this project's edits. js/cms-core.js ownsAll() iterates it and
-                     # compares each member with a login, and tools/build_codeowners.py
-                     # writes each member into .github/CODEOWNERS: a string in the
-                     # list's place would iterate as characters, and a non-string
-                     # member would silently never match (str_lists).
-                     "lists": ("owners",),
-                     "str_lists": ("owners",)},
+                     # 'add' and 'remove' (Kyle, 2026-10-19; 'owners' was renamed
+                     # to 'add'): an admin's per-person overrides of the commits
+                     # rule. tools/build_edit_access.py iterates both and compares
+                     # each member with a login, and the editor edits them: a
+                     # string in a list's place would iterate as characters, and
+                     # a non-string member would silently never match (str_lists).
+                     "lists": ("add", "remove"),
+                     "str_lists": ("add", "remove")},
                  # 'exclusions' is optional (section 4 reads it with .get()).
                  "exclusions": {"keys": ("name",)}},
     },
@@ -381,6 +381,11 @@ PROJECT_FACTS_SPEC = {
              "links": {"keys": ("href", "label")}},
 }
 PROJECT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
+# An index entry's keys, in this order (tools/projects_registry.py keeps it).
+INDEX_ENTRY_KEYS = ("id", "add", "remove")
+# Said when an index entry or a facts file still carries the old key: an editor
+# tab opened before the rename would write it back.
+OWNERS_RENAMED = "renamed to `add` (2026-10-19): reload the editor"
 
 
 def check_project_files(index, facts, root=None):
@@ -388,10 +393,13 @@ def check_project_files(index, facts, root=None):
     data/projects.json; facts: {relative path: parsed doc} for every file under
     data/projects/. -> list of error strings; never raises on a bad shape.
 
-    - an index entry is exactly {id, owners}: the facts live in the project's
-      own file, so an owner never has to touch the shared index;
+    - an index entry is exactly {id, add, remove}: the facts live in the
+      project's own file, so an editor never has to touch the shared index (a
+      missing key is READER_REQUIRED_KEYS's to report, a leftover `owners`
+      check_project_access's);
     - every id has its facts file and every facts file is in the index;
-    - a facts file never says id or owners (an owner cannot widen ownership);
+    - a facts file never says id, add, remove or owners (an editor cannot widen
+      access);
     - its 'file' is content/projects/<id>.md (the page the id names)."""
     out = []
     rows = index.get("projects") if isinstance(index, dict) else None
@@ -400,10 +408,10 @@ def check_project_files(index, facts, root=None):
         if not isinstance(e, dict):
             continue
         pid = e.get("id")
-        extra = sorted(set(e) - {"id", "owners"})
+        extra = sorted(set(e) - set(INDEX_ENTRY_KEYS) - {"owners"})
         if extra:
             out.append(f"data/projects.json: projects[{i}] (id '{pid}') carries {extra}: a project's facts go in "
-                       f"data/projects/{pid}.json; the index keeps only id and owners")
+                       f"data/projects/{pid}.json; the index keeps only id, add and remove")
         if isinstance(pid, str):
             if not PROJECT_ID_RE.match(pid):
                 out.append(f"data/projects.json: projects[{i}] id '{pid[:60]}' must be lowercase letters, digits and dashes")
@@ -416,14 +424,15 @@ def check_project_files(index, facts, root=None):
     for rel in sorted(facts):
         pid = rel[len("data/projects/"):-len(".json")]
         if pid not in ids:
-            out.append(f"{rel}: not in data/projects.json's list — add {{\"id\": \"{pid}\", \"owners\": []}} there "
+            out.append(f"{rel}: not in data/projects.json's list — add {{\"id\": \"{pid}\", \"add\": [], \"remove\": []}} there "
                        f"(a new project needs an admin) or remove the file")
         doc = facts[rel]
         if not isinstance(doc, dict):
             continue
-        for k in ("id", "owners"):
+        for k in ("id", "add", "remove", "owners"):
             if k in doc:
-                out.append(f"{rel}: '{k}' belongs in data/projects.json (admins), never in a project's own file")
+                out.append(f"{rel}: '{k}' belongs in data/projects.json (admins), never in a project's own file"
+                           + (f" ({OWNERS_RENAMED})" if k == "owners" else ""))
         if isinstance(doc.get("file"), str) and doc["file"] != f"content/projects/{pid}.md":
             out.append(f"{rel}: file must be content/projects/{pid}.md (the page this id names), not '{doc['file']}'")
     return out
@@ -1046,24 +1055,41 @@ def node_ids(wiki):
 GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
 
 
-def check_project_owners(projects):
-    """Each project's 'owners' (Kyle, 2026-10-14): GitHub logins, each a
-    well-formed login, none twice (GitHub logins are case-insensitive). The
-    list may be empty (admins only). -> list of error strings. Shape (a list
-    of strings) is READER_REQUIRED_KEYS's; this never raises on a wrong shape."""
+def check_project_access(projects):
+    """Each project's `add` and `remove` lists (Kyle, 2026-10-19): an admin's
+    per-person overrides of the commits rule (tools/build_edit_access.py).
+    Each member is a well-formed GitHub login, none twice in one list, and no
+    login in both lists of one project. GitHub logins are case-insensitive, so
+    every comparison is lowercased. Either list may be empty. A leftover
+    `owners` key (the old name of `add`) is named. -> list of error strings.
+    Shape (lists of strings) is READER_REQUIRED_KEYS's; this never raises on a
+    wrong shape."""
     out = []
     for pr in projects.get("projects", []) if isinstance(projects, dict) else []:
-        if not isinstance(pr, dict) or not isinstance(pr.get("owners"), list):
+        if not isinstance(pr, dict):
             continue
-        seen = set()
-        for login in pr["owners"]:
-            if not isinstance(login, str):
+        pid = pr.get("id")
+        if "owners" in pr:
+            out.append(f"projects.json: {pid} still has `owners`: it was {OWNERS_RENAMED}")
+        seen = {}
+        for key in ("add", "remove"):
+            if not isinstance(pr.get(key), list):
                 continue
-            if not GITHUB_LOGIN_RE.match(login):
-                out.append(f"projects.json: {pr.get('id')} owner '{login[:60]}' is not a GitHub login")
-            elif login.lower() in seen:
-                out.append(f"projects.json: {pr.get('id')} lists owner '{login}' twice")
-            seen.add(login.lower())
+            mine = set()
+            for login in pr[key]:
+                if not isinstance(login, str):
+                    continue
+                low = login.lower()
+                if not GITHUB_LOGIN_RE.match(login):
+                    out.append(f"projects.json: {pid} `{key}` login '{login[:60]}' is not a GitHub login")
+                    continue
+                if low in mine:
+                    out.append(f"projects.json: {pid} `{key}` lists '{login}' twice")
+                    continue
+                mine.add(low)
+            seen[key] = mine
+        for low in sorted(seen.get("add", set()) & seen.get("remove", set())):
+            out.append(f"projects.json: {pid} has '{low}' in both `add` and `remove`: keep it in one")
     return out
 
 
@@ -1740,7 +1766,7 @@ def main():
             err(f"docs/setup-parity.md counts stale ({m.group(1)} vs {len(old_set)} old pages) — re-run tools/rst_convert.py")
 
     # ---- 4. projects coverage ----
-    for msg in check_project_owners(projects):
+    for msg in check_project_access(projects):
         err(msg)
     # .github/CODEOWNERS is generated from the owners (2026-10-14): GitHub's ruleset enforces it, so it may
     # never drift from data/projects.json

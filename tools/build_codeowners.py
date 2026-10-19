@@ -63,8 +63,9 @@ def render(index):
     for p in projects if isinstance(projects, list) else []:
         if not isinstance(p, dict) or not isinstance(p.get("id"), str):
             continue
-        owners = [o for o in p.get("owners", []) if isinstance(o, str)] if isinstance(p.get("owners"), list) else []
-        extra = [o for o in owners if o.lower() not in {a.lower() for a in ADMIN_OWNERS}]
+        add = [o for o in p["add"] if isinstance(o, str)] if isinstance(p.get("add"), list) else []
+        removed = {o.lower() for o in p["remove"] if isinstance(o, str)} if isinstance(p.get("remove"), list) else set()
+        extra = [o for o in add if o.lower() not in {a.lower() for a in ADMIN_OWNERS} | removed]
         if not extra:
             continue                                   # admins only: the "*" line says it
         who = " ".join([admins] + [f"@{o}" for o in extra])
