@@ -61,6 +61,14 @@ Validates, failing loudly with actionable messages:
      exactly contributors (top 12) / repos (sorted, unique repo names) /
      commits (login -> repo of repos -> positive count, uncapped)
      [/ truncated], and each display row's count is its login's summed counts;
+  10b. edit access: data/graph/edit-access.json (when present) is the exact
+     shape and byte format tools/build_edit_access.py writes (well-formed
+     logins, unique and sorted per list, editors and removed disjoint, a "why"
+     of commits or added that agrees with repos_with_commits), and
+     .github/CODEOWNERS is exactly tools/build_codeowners.py's render of it.
+     Out of step with data/projects.json or contributors.json, or a project id
+     missing from or extra in it, is a printed NOTE, never red (derive.yml
+     rebuilds it; readers treat a missing project as admins-only);
   11. the GitHub layer (tools/github_layer_rules.py, shared with the builder):
      data/graph/{org-activity,github-repos,page-authors,people-public}.json
      (each when present) carry exactly their public key sets with a plain
@@ -92,7 +100,8 @@ from github_layer_rules import (  # noqa: E402  (one copy, shared with the build
     UNSAFE_TAG_RE, UNSAFE_TAGS, scan_markup, unsafe_scheme)
 import github_layer_rules  # noqa: E402
 import projects_registry  # noqa: E402  (the project index + each project's facts file)
-import build_codeowners  # noqa: E402  (.github/CODEOWNERS from the project owners)
+import build_codeowners  # noqa: E402  (.github/CODEOWNERS from data/graph/edit-access.json)
+import build_edit_access  # noqa: E402  (who may edit each project: the one rule, and its byte format)
 
 ROOT = Path(__file__).resolve().parent.parent
 MARKED_SHA256 = "15fabce5b65898b32b03f5ed25e9f891a729ad4c0d6d877110a7744aa847a894"
@@ -141,10 +150,14 @@ CONTRIB_BUCKET_KEYS = frozenset({"contributors", "repos", "commits"})
 #   tools/check_urls.py, tools/derive.py (paths only: it passes registry paths
 #   to git diff and dereferences no key), tools/github_names.py (people.json
 #   and github-links.json only, both excluded below), tools/projects_registry.py
-#   tools/build_codeowners.py (projects[].id and .owners, guarded),
-#   tools/go_live.mjs (2026-10-15: main's data/projects.json, handed to
-#   js/cms-core.js mayApproveEdit/ownsAll, which read projects[].id and .owners
-#   guarded; the spec below already names both),
+#   tools/build_codeowners.py (2026-10-19: data/graph/edit-access.json's
+#   projects.<id>.editors[].login, guarded; the spec below names them),
+#   tools/build_edit_access.py (data/projects.json's projects[].id/add/remove,
+#   data/graph/contributors.json's repos/commits — section 10 — and
+#   data/github-links.json's exclude, excluded below; it aborts with a located
+#   message on a wrong shape),
+#   tools/go_live.mjs (main's data/graph/edit-access.json, handed to
+#   js/cms-core.js, which reads the keys the spec below names),
 #   and js/source.js (2026-10-14: both read data/projects.json's projects[].id
 #   to fetch each project's facts file, data/projects/<id>.json, and merge it;
 #   the facts files' own spec is PROJECT_FACTS_SPEC), tools/rst_convert.py
@@ -178,7 +191,10 @@ CONTRIB_BUCKET_KEYS = frozenset({"contributors", "repos", "commits"})
 #     entries below name the keys js/lab.js and js/graph.js dereference bare
 #     (plan D-B is the contract both sides build to). They are optional: a
 #     checkout without them is checked only when they appear
-#     (READER_OPTIONAL).
+#     (READER_OPTIONAL). AND EXCEPT data/graph/edit-access.json, which has
+#     BOTH as well: section 10b holds its exact shape, and the entry below
+#     names the keys js/cms-core.js, js/editor.js, tools/go_live.mjs and
+#     tools/build_codeowners.py dereference (optional the same way).
 #
 # Spec node shape:
 #   {"keys":      (keys this object must carry,),
@@ -362,9 +378,25 @@ READER_REQUIRED_KEYS = {
         "values": {"people": {"keys": ("login", "name", "avatar", "html_url",
                                        "roster", "last_active")}},
     },
+    # who may edit each project (Kyle, 2026-10-19; tools/build_edit_access.py).
+    # js/cms-core.js accessFor()/canEditProject() and tools/build_codeowners.py
+    # read these keys; a login is compared with .toLowerCase() (str), the
+    # counts are printed as numbers, and had_commits is branched on (the
+    # string "false" would be truthy). Section 10b holds the exact shape.
+    "data/graph/edit-access.json": {
+        "keys": ("note", "projects"),
+        "values": {"projects": {
+            "keys": ("repos", "editors", "removed"),
+            "types": {"repos": int},
+            "each": {"editors": {"keys": ("login", "why", "repos_with_commits"),
+                                 "types": {"login": str, "repos_with_commits": int}},
+                     "removed": {"keys": ("login", "had_commits"),
+                                 "types": {"login": str, "had_commits": bool}}}}},
+    },
 }
 # Registries with an entry above that may be absent (checked when present).
-READER_OPTIONAL = frozenset(github_layer_rules.FILES.values())
+EDIT_ACCESS = "data/graph/edit-access.json"
+READER_OPTIONAL = frozenset(github_layer_rules.FILES.values()) | {EDIT_ACCESS}
 
 # One project's facts, data/projects/<id>.json (2026-10-14): the keys every
 # reader dereferences on a merged project entry. Not a READER_REQUIRED_KEYS
@@ -1651,6 +1683,131 @@ def check_contributors(contributors, projects):
     return out
 
 
+# --------------------------------------------------------------------------
+# 10b. edit access — data/graph/edit-access.json (Kyle, 2026-10-19), derived by
+# tools/build_edit_access.py; .github/CODEOWNERS is rendered from it.
+# --------------------------------------------------------------------------
+ACCESS_PROJECT_KEYS = frozenset({"repos", "editors", "removed"})
+ACCESS_EDITOR_KEYS = frozenset({"login", "why", "repos_with_commits"})
+ACCESS_REMOVED_KEYS = frozenset({"login", "had_commits"})
+ACCESS_WHY = ("commits", "added")
+
+
+def _whole(n):
+    return isinstance(n, int) and not isinstance(n, bool)
+
+
+def _access_rows(where, pid, key, rows, want, out):
+    """Shape of one project's 'editors' or 'removed' list; -> its well-formed logins."""
+    if not isinstance(rows, list):
+        out.append(f"{where}: '{pid}' '{key}' must be a list, got {type(rows).__name__}")
+        return []
+    logins, seen = [], set()
+    for i, row in enumerate(rows):
+        at = f"{where}: '{pid}' {key}[{i}]"
+        if not isinstance(row, dict):
+            out.append(f"{at} must be an object, got {type(row).__name__}")
+            continue
+        extra, missing = sorted(set(row) - want), sorted(want - set(row))
+        if extra:
+            out.append(f"{at} has unknown key(s) {extra}")
+        if missing:
+            out.append(f"{at} is missing key(s) {missing}")
+        login = row.get("login")
+        if not (isinstance(login, str) and GITHUB_LOGIN_RE.match(login)):
+            out.append(f"{at} login {login!r} is not a GitHub login (bots never edit)")
+            continue
+        if login.lower() in seen:
+            out.append(f"{where}: '{pid}' login '{login}' appears twice in '{key}'")
+        seen.add(login.lower())
+        logins.append(login)
+        if key == "editors":
+            why, k = row.get("why"), row.get("repos_with_commits")
+            if why not in ACCESS_WHY:
+                out.append(f"{at} why {why!r} must be \"commits\" or \"added\"")
+            if "repos_with_commits" in row and not (_whole(k) and k >= 0):
+                out.append(f"{at} repos_with_commits must be a whole number (0 or more), got {k!r}")
+            elif why == "commits" and _whole(k) and k < 1:
+                out.append(f"{at} '{login}' has why \"commits\", so repos_with_commits must be at least 1")
+            elif why == "added" and _whole(k) and k != 0:
+                out.append(f"{at} '{login}' has why \"added\", so repos_with_commits must be 0")
+        elif "had_commits" in row and not isinstance(row["had_commits"], bool):
+            out.append(f"{at} had_commits must be true or false, got {row['had_commits']!r}")
+    if logins != sorted(logins, key=lambda x: (x.lower(), x)):
+        out.append(f"{where}: '{pid}' '{key}' is not sorted by login (in lowercase)")
+    return logins
+
+
+def check_edit_access(doc, text, index, contributors=None, links=None):
+    """data/graph/edit-access.json, when it exists. doc: parsed; text: the
+    file's bytes as text; index: parsed data/projects.json (raw or merged);
+    contributors / links: parsed contributors.json and github-links.json when
+    available (None skips the in-step note). -> (errors, notes). Never raises.
+
+    Hard: the exact shape and byte format tools/build_edit_access.py writes.
+    Notes, never red (design D4): a project id missing from or extra in the
+    file, and a file out of step with its inputs — pull-request CI rebuilds it,
+    derive.yml commits it on main, and every reader treats a project missing
+    from it as admins-only."""
+    where, out, notes = EDIT_ACCESS, [], []
+    if not isinstance(doc, dict):
+        return [f"{where}: top level must be an object, got {type(doc).__name__} — "
+                f"run python3 tools/build_edit_access.py"], notes
+    extra = sorted(set(doc) - {"note", "projects"})
+    if extra:
+        out.append(f"{where}: unknown key(s) {extra} at the top — exactly note/projects (no timestamp: "
+                   f"the bytes change only when access does)")
+    if not isinstance(doc.get("note"), str):
+        out.append(f"{where}: 'note' must be a sentence (a string)")
+    projects = doc.get("projects")
+    if not isinstance(projects, dict):
+        out.append(f"{where}: 'projects' must be an object keyed by project id")
+        return out, notes
+    for pid, entry in projects.items():
+        if not isinstance(entry, dict):
+            out.append(f"{where}: '{pid}' must be an object with repos/editors/removed")
+            continue
+        extra, missing = sorted(set(entry) - ACCESS_PROJECT_KEYS), sorted(ACCESS_PROJECT_KEYS - set(entry))
+        if extra:
+            out.append(f"{where}: '{pid}' has unknown key(s) {extra} — exactly repos/editors/removed")
+        if missing:
+            out.append(f"{where}: '{pid}' is missing key(s) {missing} — run python3 tools/build_edit_access.py")
+        repos = entry.get("repos")
+        if "repos" in entry and not (_whole(repos) and repos >= 0):
+            out.append(f"{where}: '{pid}' 'repos' must be a whole number (0 or more), got {repos!r}")
+        editors = _access_rows(where, pid, "editors", entry.get("editors", []), ACCESS_EDITOR_KEYS, out)
+        removed = _access_rows(where, pid, "removed", entry.get("removed", []), ACCESS_REMOVED_KEYS, out)
+        for login in sorted({x.lower() for x in editors} & {x.lower() for x in removed}):
+            shown = next(x for x in editors if x.lower() == login)
+            out.append(f"{where}: '{pid}' login '{shown}' is both an editor and removed")
+        if _whole(repos) and isinstance(entry.get("editors"), list):
+            for row in entry["editors"]:
+                if isinstance(row, dict) and _whole(row.get("repos_with_commits")) \
+                        and row["repos_with_commits"] > repos:
+                    out.append(f"{where}: '{pid}' '{row.get('login')}' has commits in "
+                               f"{row['repos_with_commits']} repos, more than the project's {repos} repos")
+    if not out and text != build_edit_access.dump(doc):
+        out.append(f"{where}: not in the format tools/build_edit_access.py writes (indent 1, sorted keys, "
+                   f"one trailing newline) — run python3 tools/build_edit_access.py")
+    # ---- notes: out of step, never red ----
+    ids = [e["id"] for e in index.get("projects", []) if isinstance(e, dict) and isinstance(e.get("id"), str)] \
+        if isinstance(index, dict) and isinstance(index.get("projects"), list) else []
+    for pid in sorted(set(projects) - set(ids)):
+        notes.append(f"{where}: '{pid}' is not in data/projects.json (the next derive drops it)")
+    for pid in sorted(set(ids) - set(projects)):
+        notes.append(f"{where}: '{pid}' is not in it yet: until the next derive, admins only may edit it")
+    if not out and contributors is not None and links is not None:
+        try:
+            want = build_edit_access.effective_access(index, contributors, links)
+        except build_edit_access.Abort as exc:
+            notes.append(f"{where}: could not compare it with its inputs ({exc})")
+        else:
+            if want["projects"] != projects:
+                notes.append(f"{where}: out of step with data/projects.json and data/graph/contributors.json "
+                             f"(derive rebuilds it: python3 tools/derive.py)")
+    return out, notes
+
+
 def main():
     site = load("data/site.json")
     setup = load("data/setup.json")
@@ -1695,6 +1852,9 @@ def main():
     for key, rel in github_layer_rules.FILES.items():
         if (ROOT / rel).exists():
             registries[rel] = github_docs[key] = load(rel)
+    # who may edit each project: optional the same way; section 10b judges it
+    if (ROOT / EDIT_ACCESS).exists():
+        registries[EDIT_ACCESS] = load(EDIT_ACCESS)
     for rel in sorted(set(READER_REQUIRED_KEYS) - set(registries) - READER_OPTIONAL):
         err(f"{rel}: has a READER_REQUIRED_KEYS entry but no load() call in "
             f"tools/check.py — add one so a syntax error is located too")
@@ -1768,16 +1928,6 @@ def main():
     # ---- 4. projects coverage ----
     for msg in check_project_access(projects):
         err(msg)
-    # .github/CODEOWNERS is generated from the owners (2026-10-14): GitHub's ruleset enforces it, so it may
-    # never drift from data/projects.json
-    try:
-        want_owners = build_codeowners.render(registries["data/projects.json"])
-        have_owners = (ROOT / build_codeowners.OUT).read_text(encoding="utf-8")
-        if have_owners != want_owners:
-            err(f"{build_codeowners.OUT}: not in step with the project owners in data/projects.json — "
-                f"run python3 tools/build_codeowners.py and commit the result")
-    except FileNotFoundError:
-        err(f"{build_codeowners.OUT}: missing — run python3 tools/build_codeowners.py")
     org_names = {r["name"] for r in org}
     seen = {}
     for pr in projects["projects"]:
@@ -2122,6 +2272,31 @@ def main():
     else:
         for msg in check_contributors(contributors, projects):
             err(msg)
+
+    # ---- 10b. edit access + .github/CODEOWNERS ----
+    # edit-access.json is derived (tools/build_edit_access.py); CODEOWNERS is
+    # rendered from it and GitHub ENFORCES it, so the two may never drift.
+    # Without edit-access.json there is nothing to render CODEOWNERS from:
+    # that is red too (derive.py builds both).
+    access_doc = registries.get(EDIT_ACCESS)
+    if not (ROOT / EDIT_ACCESS).exists():
+        err(f"{EDIT_ACCESS}: missing — run python3 tools/derive.py (it builds it and .github/CODEOWNERS)")
+    elif access_doc is not None:
+        links_doc, _ = read_github_links(ROOT)        # its problems are section 11's to report
+        access_errs, access_notes = check_edit_access(
+            access_doc, (ROOT / EDIT_ACCESS).read_text(encoding="utf-8"), registries["data/projects.json"],
+            contributors if isinstance(contributors, dict) else None,
+            links_doc if isinstance(links_doc, dict) else None)
+        for msg in access_errs:
+            err(msg)
+        notes.extend(access_notes)
+        try:
+            have_owners = (ROOT / build_codeowners.OUT).read_text(encoding="utf-8")
+            if have_owners != build_codeowners.render(access_doc):
+                err(f"{build_codeowners.OUT}: not in step with {EDIT_ACCESS} — "
+                    f"run python3 tools/build_codeowners.py (or python3 tools/derive.py) and commit the result")
+        except FileNotFoundError:
+            err(f"{build_codeowners.OUT}: missing — run python3 tools/build_codeowners.py")
 
     # ---- 11. the GitHub layer (shared rules: tools/github_layer_rules.py) ----
     # HARD: intrinsic to the files. NOTES: stale against the registries —
