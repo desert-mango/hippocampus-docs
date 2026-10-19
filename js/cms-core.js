@@ -1902,6 +1902,108 @@
       [projectFactsFile(id)]: formatLike(projectsText, facts), [file]: `${story}\n` } };
   }
 
+  /* Access proposals (Kyle, 2026-10-19): asking for edit access, or an admin adding or removing a person,
+     is ONE commit that changes only data/projects.json: the login goes into that project's `add` list (and
+     out of `remove`), or into `remove` (and out of `add`). Logins compare lowercased; the file keeps its
+     own format (formatLike). -> {problem, text}. */
+  function accessRequestDraft(projectsText, projectId, login, op) {
+    const fail = (problem) => ({ problem, text: null });
+    if (op !== 'add' && op !== 'remove') return fail('the change must be add or remove');
+    const who = trimmed(login);
+    if (!ACCESS_LOGIN_RE.test(who)) return fail(`'${who.slice(0, 60)}' is not a GitHub login (letters, digits and dashes, not starting with a dash)`);
+    const reg = parsedRegistry('data/projects.json', projectsText, 'projects');
+    if (reg.problem) return fail(reg.problem);
+    const entry = reg.doc.projects.find((p) => isObj(p) && p.id === projectId);
+    if (!entry) return fail(`there is no project '${String(projectId).slice(0, 80)}' in data/projects.json`);
+    for (const k of ['add', 'remove']) {
+      if (k in entry && !Array.isArray(entry[k])) return fail(`data/projects.json: '${k}' of '${projectId}' must be a list — fix the registry first`);
+    }
+    if (!('add' in entry)) entry.add = [];
+    if (!('remove' in entry)) entry.remove = [];
+    const me = who.toLowerCase();
+    const same = (w) => typeof w === 'string' && w.toLowerCase() === me;
+    const into = op, outOf = op === 'add' ? 'remove' : 'add';
+    if (entry[into].some(same)) return fail(`${who} is already on the ${into} list of '${projectId}'`);
+    entry[into] = entry[into].concat([who]);
+    entry[outOf] = entry[outOf].filter((w) => !same(w));
+    return { problem: null, text: formatLike(projectsText, reg.doc) };
+  }
+
+  /* Is an open proposal an access proposal? Judged from the change itself, never from its title: its
+     files are exactly one modified data/projects.json, and between the base text and the head text only
+     the add and remove lists of existing projects differ (same projects, same order, every other key the
+     same). -> null, or {kind, changes: [{login, op, project}]}. op 'add': the login went into `add` or
+     out of `remove`; op 'remove': into `remove` or out of `add`. kind 'request' when it is one add of the
+     proposal's own author (or, with no author given, one add); else 'change'. */
+  function classifyAccessProposal(files, baseText, headText, author) {
+    const rows = Array.isArray(files) ? files : null;
+    if (!rows || rows.length !== 1) return null;
+    const r = rows[0];
+    const name = typeof r === 'string' ? r : (isObj(r) ? r.filename : null);
+    const status = typeof r === 'string' ? 'modified' : (isObj(r) ? r.status : null);
+    if (name !== 'data/projects.json' || status !== 'modified') return null;
+    const parse = (t) => { if (typeof t !== 'string') return null; try { return JSON.parse(t); } catch (e) { return null; } };
+    const base = parse(baseText), head = parse(headText);
+    if (!isObj(base) || !isObj(head) || !Array.isArray(base.projects) || !Array.isArray(head.projects)) return null;
+    const rest = (o, drop) => JSON.stringify(Object.keys(o).sort().filter((k) => drop.indexOf(k) < 0).map((k) => [k, o[k]]));
+    if (rest(base, ['projects']) !== rest(head, ['projects'])) return null;
+    if (base.projects.length !== head.projects.length) return null;
+    const logins = (v) => {
+      if (v === undefined) return [];
+      if (!Array.isArray(v) || !v.every((w) => typeof w === 'string' && ACCESS_LOGIN_RE.test(w))) return null;
+      return v;
+    };
+    const changes = [];
+    for (let i = 0; i < base.projects.length; i += 1) {
+      const b = base.projects[i], h = head.projects[i];
+      if (!isObj(b) || !isObj(h) || typeof b.id !== 'string' || b.id !== h.id) return null;
+      if (rest(b, ['add', 'remove']) !== rest(h, ['add', 'remove'])) return null;
+      const lists = [logins(b.add), logins(b.remove), logins(h.add), logins(h.remove)];
+      if (lists.some((l) => l === null)) return null;
+      const [bAdd, bRem, hAdd, hRem] = lists.map((l) => new Set(l.map((w) => w.toLowerCase())));
+      const spelled = new Map();
+      for (const l of [lists[2], lists[3], lists[0], lists[1]]) for (const w of l) if (!spelled.has(w.toLowerCase())) spelled.set(w.toLowerCase(), w);
+      for (const [low, w] of [...spelled.entries()].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))) {
+        let op = null;
+        if (hRem.has(low) && !bRem.has(low)) op = 'remove';
+        else if (hAdd.has(low) && !bAdd.has(low)) op = 'add';
+        else if (bRem.has(low) && !hRem.has(low)) op = 'add';
+        else if (bAdd.has(low) && !hAdd.has(low)) op = 'remove';
+        if (op) changes.push({ login: w, op, project: b.id });
+      }
+    }
+    if (!changes.length) return null;
+    const one = changes.length === 1 && changes[0].op === 'add';
+    const by = typeof author === 'string' && author ? author.toLowerCase() : null;
+    const request = one && (by === null || changes[0].login.toLowerCase() === by);
+    return { kind: request ? 'request' : 'change', changes };
+  }
+
+  /* The title of an access proposal (it is also the pull request's title). */
+  function accessProposalTitle(o) {
+    const c = o || {};
+    if (c.kind === 'request') return `Edit access request: ${c.login} for ${c.name}`;
+    return c.op === 'remove' ? `Edit access change: remove ${c.login} from ${c.name}` : `Edit access change: add ${c.login} to ${c.name}`;
+  }
+  const accessKindLabel = (kind) => (kind === 'request' ? 'Access request' : 'Access change');
+  const accessChangeLine = (c) => `${c.login}: ${c.op} on ${c.project}`;
+
+  /* A read-only member cannot open a branch, so "Request edit access" is a prefilled new issue on
+     github.com instead: the same title, and a body in plain words. */
+  function accessIssueUrl(o) {
+    const c = o || {};
+    const title = accessProposalTitle({ kind: 'request', login: c.login, name: c.name });
+    const body = [
+      `Please give ${c.login} edit access to the project "${c.name}" (${c.projectId}).`,
+      '',
+      `An admin can do this on the site: open the project page, then "${ACCESS_SECTION_LABEL}" > Add person. That opens one`,
+      `proposal that adds ${c.login} to the project's \`add\` list in data/projects.json.`,
+      '',
+      'Why I would like access: <say what you want to change>',
+    ].join('\n');
+    return `${GITHUB_WEB}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+  }
+
   /* The groups of a people.json text -> [{id, title}] ([] when unreadable). */
   function personGroups(text) {
     let doc;
@@ -3693,7 +3795,8 @@
     PREVIEW_CONTENT_ONLY_TEXT, PREVIEW_UNLISTED_TEXT, previewScope,
     gateRunOf, checkStatus, annotationRows, loadAnnotations, annotationText, undoOnGitHubUrl,
     vercelCommentUrl, ownsAll, reviewActionsFor,
-    ACCESS_SITE_WIDE_TEXT, ACCESS_REQUEST_LABEL, ACCESS_SECTION_LABEL, ACCESS_TEXTS, accessFor, canEditProject, accessEditors, reviewRequest, actionOutcome, runReviewAction,
+    ACCESS_SITE_WIDE_TEXT, ACCESS_REQUEST_LABEL, ACCESS_SECTION_LABEL, ACCESS_TEXTS, accessFor, canEditProject, accessEditors,
+    accessRequestDraft, classifyAccessProposal, accessProposalTitle, accessKindLabel, accessChangeLine, accessIssueUrl, reviewRequest, actionOutcome, runReviewAction,
     previewPages, loadHeadRegistries,
     ID_RULE_TEXT, STRICT_JSON_TEXT, LEAVE_TEXT, DISCARD_TEXT, RAW_REGISTRIES, DRAFTS_KEY, draftsKey, SNIPPETS, SNIPPET_CATALOG,
     editKind, pageTree, pageList, pageIdForFile, routeForPage,
