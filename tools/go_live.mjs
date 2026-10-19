@@ -1,6 +1,6 @@
 // Author: Kyle Nelson
 // Project: https://hippocampus-docs.vercel.app/#/projects/docs-and-site
-// Last substantive modification: 15 October 2026
+// Last substantive modification: 19 October 2026
 // Affiliation: TUHH HippoCampus Robotics
 // Purpose: Put approved per-edit changes from open proposals onto main, under the site's trust rules and gate.
 /* The go-live engine (plan-u5 U5a), run by .github/workflows/go-live.yml from MAIN's own files.

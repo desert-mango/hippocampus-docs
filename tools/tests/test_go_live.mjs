@@ -1,6 +1,6 @@
 // Author: Kyle Nelson
 // Project: https://hippocampus-docs.vercel.app/#/projects/docs-and-site
-// Last substantive modification: 15 October 2026
+// Last substantive modification: 19 October 2026
 // Affiliation: TUHH HippoCampus Robotics
 // Purpose: Test per-edit go-live: edit keys, the already-live rule, applying edits to main, and approval records.
 /* Unit tests for the go-live half of js/cms-core.js (plan-u5 U5a):
