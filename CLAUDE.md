@@ -146,7 +146,8 @@ Notes on the rows (agents):
   `grep -rln "data/[a-z_-]*\.json" . --exclude-dir=.git --exclude-dir=data --exclude-dir=search`;
   `api/media.js` reads only `data/cloudinary-manifest.json`, which has its own gate section;
   `tools/derive.py` only passes registry paths to `git diff` and dereferences no key; the grep
-  also matches Markdown files and `tools/tests/`, which are not readers; the facts files' own spec is
+  also matches Markdown files, `tools/tests/` and `.github/CODEOWNERS` (its generated header names
+  `data/graph/edit-access.json`), which are not readers; the facts files' own spec is
   `PROJECT_FACTS_SPEC` in `tools/check.py`, applied to every `data/projects/*.json`)
   gains a `keys` entry; a new list a reader ITERATES gains a `lists` entry (or an `each` entry
   when its items are objects) — this is the part that fails silently when forgotten,
