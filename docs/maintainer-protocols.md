@@ -63,9 +63,9 @@ A few words used on this page:
    to change, change its text in the **Changes** tab, then click **Propose…** and **Propose**
    (section 1b).
 10. **To get edit access to a project:** sign in, open the project's page, and read the
-   small "Edit access" box next to the project's facts. It says whether you can edit the project
-   and why. If you cannot, click **Request edit access**; an admin says yes or no in the
-   Proposals tab (section 2b).
+   small box above the project's repositories (its list is headed **Who can edit**). Its first
+   line says whether you can edit the project and why. If you cannot, click
+   **Request edit access**; an admin says yes or no in the Proposals tab (section 2b).
 
 The old editor addresses (`/cms/#/review`, `/cms/#/pages`, `/cms/#/media` and the rest) still
 work: each one sends you to the same place in Editor mode.
@@ -369,8 +369,8 @@ Admins and Maintainers can edit every project; the rule above is for lab members
 `.github/CODEOWNERS`, and GitHub's rule on `main` (section "Who can do what") uses that file. So
 GitHub enforces it, not just the site.
 
-**What you see.** Signed in, with Editor mode off, every project page shows a small "Edit access"
-box next to the project's facts. It says one of:
+**What you see.** Signed in, with Editor mode off, every project page shows a small box above
+its list of repositories. Its first line says one of:
 
 - "You can edit every project (Admin)." or "(Maintainer)."
 - "You can edit this project: you have commits in 2 of its 3 repos."
@@ -392,7 +392,8 @@ rebuilds the list within a few minutes. If you are signed in but not a member of
 it from there.
 
 **To add or remove someone (Admins).** On the project's page, the **Who can edit** list has a
-**Remove** button next to each person, and an **Add person** field under the list. Both open a
+**Remove** button next to each person, and a "GitHub login" field with an **Add person** button
+under the list. Both open a
 proposal (labelled "Access change") that changes the project's `add` or `remove` list. As an
 admin you can merge it right away in the Proposals tab. Removing someone keeps them off the
 project even if they have commits there; adding someone back takes them off the `remove` list.
