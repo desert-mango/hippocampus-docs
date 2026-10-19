@@ -4144,7 +4144,8 @@ const accessText = (editors, removed) => `${JSON.stringify({ note: 'test', proje
     removed: (removed || []).map((login) => ({ login, had_commits: true })) } } }, null, 1)}\n`;
 const accessAtMain = (editors, removed) => ({ [`${ACCESS_FILE}@${MAIN_SHA}`]: accessText(editors, removed) });
 
-test('edit access: Approve and Merge for a Write editor on its project\'s proposal by someone else; not on its own', async () => {
+// (the title keeps its old word "owner": docs/cms-v2-plan.md's parity table names this test by its title)
+test('owners: Approve and Merge for a Write owner on its own project\'s proposal by someone else; not on its own', async () => {
   const projectPr = (author, files) => ({ pull: openPull(1, author, HEAD_1), files: files.map((f) => fileRow(f)), runs: runs(gateRun()), comments: [] });
   const ed = 'kyle-nelson-berkeley';
   const contents = accessAtMain([ed], ['removed-one']);
