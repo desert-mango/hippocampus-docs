@@ -1,6 +1,6 @@
 {
  "generated": "run tools/build_github_data.py to regenerate",
- "read_at": "2026-12-03",
+ "read_at": "2026-12-04",
  "org": "HippoCampusRobotics",
  "repos": {
   ".github": {
