@@ -1,6 +1,6 @@
 {
  "generated": "run tools/build_github_data.py to regenerate",
- "read_at": "2026-12-12",
+ "read_at": "2026-12-13",
  "org": "HippoCampusRobotics",
  "window_days": 365,
  "totals": {
@@ -10,7 +10,7 @@
   "repos_touched_365d": 16,
   "stars": 32,
   "forks": 62,
-  "open_issues": 4,
+  "open_issues": 5,
   "releases": 0
  },
  "weeks": [
@@ -647,7 +647,7 @@
     0,
     0,
     0,
-    null
+    0
    ]
   }
  ],
